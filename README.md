@@ -1,5 +1,7 @@
 # nop
 nop 是一个使用 Go 开发的轻量版本管理器，用于管理 Node 和 Python。
+> ⚠️ **公告**
+> Nop 目前为全新开发工具，处于早期版本，存在潜在不稳定性。后续版本会持续新增功能，并逐步提升稳定性，欢迎测试反馈问题。
 
 ## 核心设计思路
 nop 使用软链接实现版本切换，**不使用 shim 垫片，不注入 shell 钩子**。
@@ -27,5 +29,5 @@ nop 使用软链接实现版本切换，**不使用 shim 垫片，不注入 shel
 ## 安装
 目前仅支持 Linux x86_64。
 
-你可以下载二进制包，或者使用安装脚本进行部署:curl -fsSL https://gitcode.com/Tomzero-git/nop/raw/main/install.sh | bash
+你可以下载二进制包，或者使用安装脚本进行部署:curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.1/install.sh | bash
 > 安装脚本会询问用户，是否一次性将 nop 添加到PATH，仅用于系统识别 nop 命令。
