@@ -1,0 +1,17 @@
+# 编译二进制产物
+nop        # Linux / macOS
+nop.exe    # Windows
+
+# Go项目
+*.log
+go.sum
+
+# 编辑器配置
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 系统自动生成文件
+.DS_Store   # macOS
+Thumbs.db   # Windows
