@@ -3,8 +3,8 @@ set -euo pipefail
 
 BIN_DIR="$HOME/.local/bin"
 BINARY_NAME="nop"
-# 固定v0.1，比latest稳定
-DOWNLOAD_URL="https://gitcode.com/Tomzero-git/nop/releases/download/v0.1/nop"
+# 固定v0.2，比latest稳定
+DOWNLOAD_URL="https://gitcode.com/Tomzero-git/nop/releases/download/v0.2/nop"
 
 echo "=== nop 安装脚本 ==="
 echo "准备下载 nop 到 ${BIN_DIR}/${BINARY_NAME}"
