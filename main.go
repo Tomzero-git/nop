@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
+	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -11,13 +13,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"archive/tar"
-	"compress/gzip"
 )
 
+// hasCommand 用 LookPath 判断命令是否存在于 PATH。
+// 注意：不能用 exec.Command("command", "-v", name)，
+// 因为 "command" 是 shell 内建命令，不是可执行程序。
 func hasCommand(name string) bool {
-	cmd := exec.Command("command", "-v", name)
-	err := cmd.Run()
+	_, err := exec.LookPath(name)
 	return err == nil
 }
 
@@ -29,6 +31,8 @@ func getNopRoot() (string, error) {
 	return filepath.Join(home, ".nop"), nil
 }
 
+// downloadFile 下载 url 到 destPath。
+// 若 HTTP 状态码非 200，返回错误；同时检查响应体拷贝错误。
 func downloadFile(url, destPath string) error {
 	resp, err := http.Get(url)
 	if err != nil {
@@ -44,12 +48,43 @@ func downloadFile(url, destPath string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
-	_, err = io.Copy(out, resp.Body)
-	return err
+	_, copyErr := io.Copy(out, resp.Body)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return nil
 }
 
+// safeJoin 防止 tar 解压时路径穿越（../ 逃逸 targetDir）。
+func safeJoin(targetDir, name string) (string, error) {
+	cleanTarget := filepath.Clean(targetDir)
+	fullPath := filepath.Clean(filepath.Join(cleanTarget, name))
+	if fullPath != cleanTarget &&
+		!strings.HasPrefix(fullPath, cleanTarget+string(os.PathSeparator)) {
+		return "", fmt.Errorf("非法路径: %s", name)
+	}
+	return fullPath, nil
+}
+
+// writeFileFromTar 从 tarReader 读取一个普通文件写入 fullPath。
+func writeFileFromTar(tarReader *tar.Reader, fullPath string) error {
+	outFile, err := os.Create(fullPath)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(outFile, tarReader)
+	closeErr := outFile.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+// extractTarGz 解压 tar.gz 到 targetDir，保留目录/普通文件/符号链接。
 func extractTarGz(srcFile, targetDir string) error {
 	reader, err := os.Open(srcFile)
 	if err != nil {
@@ -65,8 +100,7 @@ func extractTarGz(srcFile, targetDir string) error {
 
 	tarReader := tar.NewReader(gzReader)
 
-	err = os.MkdirAll(targetDir, 0755)
-	if err != nil {
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return err
 	}
 
@@ -79,22 +113,43 @@ func extractTarGz(srcFile, targetDir string) error {
 			return err
 		}
 
-		fullPath := filepath.Join(targetDir, header.Name)
+		fullPath, err := safeJoin(targetDir, header.Name)
+		if err != nil {
+			return err
+		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			err = os.MkdirAll(fullPath, 0755)
-			if err != nil {
+			if err := os.MkdirAll(fullPath, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			outFile, err := os.Create(fullPath)
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			if err := writeFileFromTar(tarReader, fullPath); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			// node 官方包中 bin/npm 等是符号链接，必须保留。
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			_ = os.Remove(fullPath) // 覆盖已存在
+			if err := os.Symlink(header.Linkname, fullPath); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			// 硬链接：在 tar 里 Linkname 是相对归档根的路径。
+			linkTarget, err := safeJoin(targetDir, header.Linkname)
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(outFile, tarReader)
-			outFile.Close()
-			if err != nil {
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			_ = os.Remove(fullPath)
+			if err := os.Link(linkTarget, fullPath); err != nil {
 				return err
 			}
 		}
@@ -102,6 +157,7 @@ func extractTarGz(srcFile, targetDir string) error {
 	return nil
 }
 
+// extractGoSDK 解压 go SDK 包，剥掉顶层 go/ 前缀。
 func extractGoSDK(srcFile, targetDir string) error {
 	reader, err := os.Open(srcFile)
 	if err != nil {
@@ -116,8 +172,7 @@ func extractGoSDK(srcFile, targetDir string) error {
 	defer gzReader.Close()
 
 	tarReader := tar.NewReader(gzReader)
-	err = os.MkdirAll(targetDir, 0755)
-	if err != nil {
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return err
 	}
 
@@ -129,26 +184,34 @@ func extractGoSDK(srcFile, targetDir string) error {
 		if err != nil {
 			return err
 		}
+
 		name := strings.TrimPrefix(header.Name, "go/")
 		if name == "" {
 			continue
 		}
-		fullPath := filepath.Join(targetDir, name)
+		fullPath, err := safeJoin(targetDir, name)
+		if err != nil {
+			return err
+		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			err = os.MkdirAll(fullPath, 0755)
-			if err != nil {
+			if err := os.MkdirAll(fullPath, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			outFile, err := os.Create(fullPath)
-			if err != nil {
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 				return err
 			}
-			_, err = io.Copy(outFile, tarReader)
-			outFile.Close()
-			if err != nil {
+			if err := writeFileFromTar(tarReader, fullPath); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			_ = os.Remove(fullPath)
+			if err := os.Symlink(header.Linkname, fullPath); err != nil {
 				return err
 			}
 		}
@@ -163,8 +226,7 @@ func calcFileSha256(filePath string) (string, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	_, err = io.Copy(h, f)
-	if err != nil {
+	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
@@ -179,7 +241,9 @@ func findSha256(shasumText, fileName string) (string, error) {
 			continue
 		}
 		hash := parts[0]
-		name := parts[1]
+		// 部分 shasum 文件名带前导 '*' 或 './'，做兼容
+		name := strings.TrimPrefix(parts[1], "*")
+		name = strings.TrimPrefix(name, "./")
 		if name == fileName {
 			return hash, nil
 		}
@@ -196,10 +260,40 @@ func getDistro() string {
 	if strings.Contains(text, "ubuntu") || strings.Contains(text, "debian") {
 		return "debian"
 	}
-	if strings.Contains(text, "centos") || strings.Contains(text, "rocky") || strings.Contains(text, "rhel") || strings.Contains(text, "fedora") {
+	if strings.Contains(text, "centos") || strings.Contains(text, "rocky") ||
+		strings.Contains(text, "rhel") || strings.Contains(text, "fedora") {
 		return "rhel"
 	}
 	return "unknown"
+}
+
+// fetchText 拉取一个文本 URL，检查状态码后返回 body 字符串。
+func fetchText(url string) (string, error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+// verifySha256 计算 filePath 的 sha256 并与 expectHash 比对。
+func verifySha256(filePath, expectHash string) error {
+	localHash, err := calcFileSha256(filePath)
+	if err != nil {
+		return fmt.Errorf("计算本地文件哈希失败：%w", err)
+	}
+	if localHash != expectHash {
+		return fmt.Errorf("哈希校验不匹配！预期:%s 本地:%s", expectHash, localHash)
+	}
+	return nil
 }
 
 func handleInstall(args []string) {
@@ -230,44 +324,31 @@ func handleInstall(args []string) {
 		_ = os.MkdirAll(filepath.Join(nopRoot, "tmp"), 0755)
 
 		fmt.Printf("正在下载：%s\n", url)
-		err = downloadFile(url, tmpTar)
-		if err != nil {
+		if err := downloadFile(url, tmpTar); err != nil {
 			fmt.Printf("下载失败：%v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("下载完成，正在校验sha256哈希")
 		shasumUrl := fmt.Sprintf("https://nodejs.org/dist/v%s/SHASUMS256.txt", ver)
-		resp, err := http.Get(shasumUrl)
+		shasumText, err := fetchText(shasumUrl)
 		if err != nil {
 			fmt.Printf("拉取SHASUMS失败：%v\n", err)
 			os.Exit(1)
 		}
-		shasumBody, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			fmt.Printf("读取SHASUMS失败：%v\n", err)
-			os.Exit(1)
-		}
 		tarName := fmt.Sprintf("node-v%s-linux-x64.tar.gz", ver)
-		expectHash, err := findSha256(string(shasumBody), tarName)
+		expectHash, err := findSha256(shasumText, tarName)
 		if err != nil {
 			fmt.Printf("查找预期哈希失败：%v\n", err)
 			os.Exit(1)
 		}
-		localHash, err := calcFileSha256(tmpTar)
-		if err != nil {
-			fmt.Printf("计算本地文件哈希失败：%v\n", err)
-			os.Exit(1)
-		}
-		if localHash != expectHash {
-			fmt.Printf("❌ 哈希校验不匹配！预期:%s 本地:%s\n", expectHash, localHash)
+		if err := verifySha256(tmpTar, expectHash); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("✅ sha256校验通过")
 
 		fmt.Println("开始解压")
-		err = extractTarGz(tmpTar, installDir)
-		if err != nil {
+		if err := extractTarGz(tmpTar, installDir); err != nil {
 			fmt.Printf("解压失败：%v\n", err)
 			os.Exit(1)
 		}
@@ -290,39 +371,26 @@ func handleInstall(args []string) {
 		_ = os.MkdirAll(filepath.Join(nopRoot, "tmp"), 0755)
 
 		fmt.Printf("正在下载：%s\n", url)
-		err = downloadFile(url, tmpTar)
-		if err != nil {
+		if err := downloadFile(url, tmpTar); err != nil {
 			fmt.Printf("下载失败：%v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("下载完成，正在校验sha256哈希")
 		shasumUrl := fmt.Sprintf("https://dl.google.com/go/go%s.sha256", ver)
-		resp, err := http.Get(shasumUrl)
+		shasumText, err := fetchText(shasumUrl)
 		if err != nil {
 			fmt.Printf("拉取sha256失败：%v\n", err)
 			os.Exit(1)
 		}
-		shasumBody, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			fmt.Printf("读取sha256失败：%v\n", err)
-			os.Exit(1)
-		}
-		expectHash := strings.TrimSpace(string(shasumBody))
-		localHash, err := calcFileSha256(tmpTar)
-		if err != nil {
-			fmt.Printf("计算本地文件哈希失败：%v\n", err)
-			os.Exit(1)
-		}
-		if localHash != expectHash {
-			fmt.Printf("❌ 哈希校验不匹配！预期:%s 本地:%s\n", expectHash, localHash)
+		expectHash := strings.TrimSpace(shasumText)
+		if err := verifySha256(tmpTar, expectHash); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("✅ sha256校验通过")
 
 		fmt.Println("开始解压SDK")
-		err = extractGoSDK(tmpTar, installDir)
-		if err != nil {
+		if err := extractGoSDK(tmpTar, installDir); err != nil {
 			fmt.Printf("解压失败：%v\n", err)
 			os.Exit(1)
 		}
@@ -367,44 +435,31 @@ func handleInstall(args []string) {
 		url := fmt.Sprintf("https://www.python.org/ftp/python/%s/Python-%s.tgz", ver, ver)
 
 		fmt.Printf("正在下载CPython源码：%s\n", url)
-		err = downloadFile(url, tmpTar)
-		if err != nil {
+		if err := downloadFile(url, tmpTar); err != nil {
 			fmt.Printf("源码下载失败：%v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("源码下载完成，正在校验sha256哈希")
 		shasumUrl := fmt.Sprintf("https://www.python.org/ftp/python/%s/SHA256SUMS", ver)
-		resp, err := http.Get(shasumUrl)
+		shasumText, err := fetchText(shasumUrl)
 		if err != nil {
 			fmt.Printf("拉取SHA256SUMS失败：%v\n", err)
 			os.Exit(1)
 		}
-		shasumBody, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			fmt.Printf("读取SHA256SUMS失败：%v\n", err)
-			os.Exit(1)
-		}
 		tarName := fmt.Sprintf("Python-%s.tgz", ver)
-		expectHash, err := findSha256(string(shasumBody), tarName)
+		expectHash, err := findSha256(shasumText, tarName)
 		if err != nil {
 			fmt.Printf("查找预期哈希失败：%v\n", err)
 			os.Exit(1)
 		}
-		localHash, err := calcFileSha256(tmpTar)
-		if err != nil {
-			fmt.Printf("计算本地文件哈希失败：%v\n", err)
-			os.Exit(1)
-		}
-		if localHash != expectHash {
-			fmt.Printf("❌ 哈希校验不匹配！预期:%s 本地:%s\n", expectHash, localHash)
+		if err := verifySha256(tmpTar, expectHash); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("✅ sha256校验通过")
 
 		fmt.Println("源码解压开始")
-		err = extractTarGz(tmpTar, installDir)
-		if err != nil {
+		if err := extractTarGz(tmpTar, installDir); err != nil {
 			fmt.Printf("源码解压失败：%v\n", err)
 			os.Exit(1)
 		}
@@ -414,8 +469,7 @@ func handleInstall(args []string) {
 		fmt.Printf("准备进入源码目录：%s\n", srcDir)
 
 		fmt.Println("正在执行 ./configure")
-		var confArgs []string
-		confArgs = append(confArgs, "--prefix", installDir)
+		confArgs := []string{"--prefix", installDir}
 		if optimize {
 			fmt.Println("🔔 开启优化编译 --enable-optimizations（编译耗时会大幅增加）")
 			confArgs = append(confArgs, "--enable-optimizations")
@@ -424,8 +478,7 @@ func handleInstall(args []string) {
 		cmdConf.Dir = srcDir
 		cmdConf.Stdout = os.Stdout
 		cmdConf.Stderr = os.Stderr
-		err = cmdConf.Run()
-		if err != nil {
+		if err := cmdConf.Run(); err != nil {
 			fmt.Printf("configure 失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -435,8 +488,7 @@ func handleInstall(args []string) {
 		cmdMake.Dir = srcDir
 		cmdMake.Stdout = os.Stdout
 		cmdMake.Stderr = os.Stderr
-		err = cmdMake.Run()
-		if err != nil {
+		if err := cmdMake.Run(); err != nil {
 			fmt.Printf("make 失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -446,8 +498,7 @@ func handleInstall(args []string) {
 		cmdInstall.Dir = srcDir
 		cmdInstall.Stdout = os.Stdout
 		cmdInstall.Stderr = os.Stderr
-		err = cmdInstall.Run()
-		if err != nil {
+		if err := cmdInstall.Run(); err != nil {
 			fmt.Printf("make install 失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -480,7 +531,8 @@ func handleDeps(args []string) {
 	case "python":
 		fmt.Println("=== Python编译依赖安装 ===")
 		distro := getDistro()
-		var cmd *exec.Command
+		// 注意：exec.Command 是函数，类型必须是 *exec.Cmd
+		var cmd *exec.Cmd
 
 		switch distro {
 		case "debian":
@@ -513,8 +565,7 @@ func handleDeps(args []string) {
 
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		err := cmd.Run()
-		if err != nil {
+		if err := cmd.Run(); err != nil {
 			fmt.Printf("依赖安装失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -547,18 +598,26 @@ func handleGlobal(args []string) {
 		os.Exit(1)
 	}
 
+	// 确保 ~/.nop/current 存在，否则 Symlink 会因父目录缺失而失败
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0755); err != nil {
+		fmt.Printf("创建目录失败：%v\n", err)
+		os.Exit(1)
+	}
+
 	if fi, err := os.Lstat(linkPath); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
-			err = os.Remove(linkPath)
-			if err != nil {
+			if err := os.Remove(linkPath); err != nil {
 				fmt.Printf("删除旧软链接失败：%v\n", err)
 				os.Exit(1)
 			}
+		} else {
+			// 已存在但非软链接：拒绝覆盖，避免误删用户文件
+			fmt.Printf("错误：%s 已存在且不是软链接，请手动处理后重试\n", linkPath)
+			os.Exit(1)
 		}
 	}
 
-	err = os.Symlink(versionDir, linkPath)
-	if err != nil {
+	if err := os.Symlink(versionDir, linkPath); err != nil {
 		fmt.Printf("创建软链接失败：%v\n", err)
 		os.Exit(1)
 	}
@@ -631,23 +690,22 @@ func handleRemove(args []string) {
 
 	if linkInfo, err := os.Lstat(linkPath); err == nil && linkInfo.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(linkPath)
-		if err == nil {
-			if target == installDir {
-				fmt.Printf("⚠️  当前全局版本就是 %s %s，删除后全局版本会失效\n", lang, ver)
-				reader := bufio.NewReader(os.Stdin)
-				fmt.Print("继续删除？(y/n) ")
-				input, _ := reader.ReadString('\n')
-				input = strings.TrimSpace(input)
-				if input != "y" {
-					fmt.Println("已取消删除")
-					os.Exit(0)
-				}
+		// 两边都做 EvalSymlinks，避免因 nopRoot 中含符号链接导致字符串比较不等
+		resolvedInstall, _ := filepath.EvalSymlinks(installDir)
+		if err == nil && resolvedInstall == target {
+			fmt.Printf("⚠️  当前全局版本就是 %s %s，删除后全局版本会失效\n", lang, ver)
+			reader := bufio.NewReader(os.Stdin)
+			fmt.Print("继续删除？(y/n) ")
+			input, _ := reader.ReadString('\n')
+			input = strings.TrimSpace(input)
+			if input != "y" {
+				fmt.Println("已取消删除")
+				os.Exit(0)
 			}
 		}
 	}
 
-	err = os.RemoveAll(installDir)
-	if err != nil {
+	if err := os.RemoveAll(installDir); err != nil {
 		fmt.Printf("删除失败：%v\n", err)
 		os.Exit(1)
 	}
@@ -676,13 +734,11 @@ func handleClean(args []string) {
 		os.Exit(0)
 	}
 
-	err = os.RemoveAll(tmpDir)
-	if err != nil {
+	if err := os.RemoveAll(tmpDir); err != nil {
 		fmt.Printf("清理失败：%v\n", err)
 		os.Exit(1)
 	}
-	err = os.MkdirAll(tmpDir, 0755)
-	if err != nil {
+	if err := os.MkdirAll(tmpDir, 0755); err != nil {
 		fmt.Printf("重建临时目录失败：%v\n", err)
 		os.Exit(1)
 	}
@@ -708,7 +764,7 @@ func printHelp() {
 python安装额外参数：--optimize 开启优化编译
 示例：nop install python 3.12.7 --optimize
 
-请把下面这行加入你的 ~/.bashrc 或者 ~/.zshrc
+请把下面这行加入你的 ~/.bashrc 或者 ~/.zshrc（nop 不会自动修改你的 shell 配置）
 export PATH="$HOME/.nop/current/node/bin:$HOME/.nop/current/go/bin:$HOME/.nop/current/python/bin:$PATH"
 `)
 }
