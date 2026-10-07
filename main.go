@@ -70,9 +70,17 @@ func safeJoin(targetDir, name string) (string, error) {
 	return fullPath, nil
 }
 
-// writeFileFromTar 从 tarReader 读取一个普通文件写入 fullPath。
-func writeFileFromTar(tarReader *tar.Reader, fullPath string) error {
-	outFile, err := os.Create(fullPath)
+// tarFileMode 从 tar header 中取完整权限位（含 setuid/setgid/sticky）。
+// 使用 0o7777 而非 0o777，目的是无损还原归档里记录的权限。
+func tarFileMode(h *tar.Header) os.FileMode {
+	return os.FileMode(h.Mode) & 0o7777
+}
+
+// writeFileFromTar 从 tarReader 读取普通文件写入 fullPath，
+// 按 tar header 的 mode 建立文件，并在写完后显式 Chmod 以绕开 umask，
+// 保证可执行位（如 bin/node、bin/go 的 0755）被精确还原。
+func writeFileFromTar(tarReader *tar.Reader, fullPath string, mode os.FileMode) error {
+	outFile, err := os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -81,10 +89,14 @@ func writeFileFromTar(tarReader *tar.Reader, fullPath string) error {
 	if copyErr != nil {
 		return copyErr
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Chmod(fullPath, mode)
 }
 
-// extractTarGz 解压 tar.gz 到 targetDir，保留目录/普通文件/符号链接。
+// extractTarGz 解压 tar.gz 到 targetDir，保留目录/普通文件/符号链接/硬链接，
+// 并按 tar header 精确还原权限位。
 func extractTarGz(srcFile, targetDir string) error {
 	reader, err := os.Open(srcFile)
 	if err != nil {
@@ -120,14 +132,19 @@ func extractTarGz(srcFile, targetDir string) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(fullPath, 0755); err != nil {
+			mode := tarFileMode(header)
+			if err := os.MkdirAll(fullPath, mode); err != nil {
+				return err
+			}
+			// MkdirAll 对已存在目录不改权限，显式 Chmod 保证与 tar 一致
+			if err := os.Chmod(fullPath, mode); err != nil {
 				return err
 			}
 		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 				return err
 			}
-			if err := writeFileFromTar(tarReader, fullPath); err != nil {
+			if err := writeFileFromTar(tarReader, fullPath, tarFileMode(header)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -135,12 +152,12 @@ func extractTarGz(srcFile, targetDir string) error {
 			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 				return err
 			}
-			_ = os.Remove(fullPath) // 覆盖已存在
+			_ = os.Remove(fullPath)
 			if err := os.Symlink(header.Linkname, fullPath); err != nil {
 				return err
 			}
 		case tar.TypeLink:
-			// 硬链接：在 tar 里 Linkname 是相对归档根的路径。
+			// 硬链接：tar 里 Linkname 是相对归档根的路径。
 			linkTarget, err := safeJoin(targetDir, header.Linkname)
 			if err != nil {
 				return err
@@ -157,7 +174,8 @@ func extractTarGz(srcFile, targetDir string) error {
 	return nil
 }
 
-// extractGoSDK 解压 go SDK 包，剥掉顶层 go/ 前缀。
+// extractGoSDK 解压 go SDK 包，剥掉顶层 go/ 前缀，
+// 并按 tar header 精确还原权限位（bin/go、bin/gofmt 保持 0755）。
 func extractGoSDK(srcFile, targetDir string) error {
 	reader, err := os.Open(srcFile)
 	if err != nil {
@@ -196,14 +214,18 @@ func extractGoSDK(srcFile, targetDir string) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(fullPath, 0755); err != nil {
+			mode := tarFileMode(header)
+			if err := os.MkdirAll(fullPath, mode); err != nil {
+				return err
+			}
+			if err := os.Chmod(fullPath, mode); err != nil {
 				return err
 			}
 		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 				return err
 			}
-			if err := writeFileFromTar(tarReader, fullPath); err != nil {
+			if err := writeFileFromTar(tarReader, fullPath, tarFileMode(header)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -212,6 +234,93 @@ func extractGoSDK(srcFile, targetDir string) error {
 			}
 			_ = os.Remove(fullPath)
 			if err := os.Symlink(header.Linkname, fullPath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// extractNode 解压 node 官方包，剥掉顶层 node-v{ver}-linux-x64/ 前缀，
+// 并按 tar header 精确还原权限位，使 bin/node、bin/npm 保持可执行。
+func extractNode(srcFile, targetDir, ver string) error {
+	reader, err := os.Open(srcFile)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+
+	gzReader, err := gzip.NewReader(reader)
+	if err != nil {
+		return err
+	}
+	defer gzReader.Close()
+
+	tarReader := tar.NewReader(gzReader)
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		return err
+	}
+
+	prefix := fmt.Sprintf("node-v%s-linux-x64/", ver)
+
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+
+		// 只处理顶层 node-vXXX-linux-x64/ 下的内容
+		if !strings.HasPrefix(header.Name, prefix) {
+			continue
+		}
+		name := strings.TrimPrefix(header.Name, prefix)
+		if name == "" {
+			continue
+		}
+		fullPath, err := safeJoin(targetDir, name)
+		if err != nil {
+			return err
+		}
+
+		switch header.Typeflag {
+		case tar.TypeDir:
+			mode := tarFileMode(header)
+			if err := os.MkdirAll(fullPath, mode); err != nil {
+				return err
+			}
+			if err := os.Chmod(fullPath, mode); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			if err := writeFileFromTar(tarReader, fullPath, tarFileMode(header)); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			// node 包里 bin/npm、bin/npx 是指向 ../lib/node_modules/npm/bin/... 的符号链接，
+			// 必须保留，否则 npm/npx 不可用。
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			_ = os.Remove(fullPath)
+			if err := os.Symlink(header.Linkname, fullPath); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			linkTarget, err := safeJoin(targetDir, strings.TrimPrefix(header.Linkname, prefix))
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+				return err
+			}
+			_ = os.Remove(fullPath)
+			if err := os.Link(linkTarget, fullPath); err != nil {
 				return err
 			}
 		}
@@ -348,7 +457,7 @@ func handleInstall(args []string) {
 		fmt.Println("✅ sha256校验通过")
 
 		fmt.Println("开始解压")
-		if err := extractTarGz(tmpTar, installDir); err != nil {
+		if err := extractNode(tmpTar, installDir, ver); err != nil {
 			fmt.Printf("解压失败：%v\n", err)
 			os.Exit(1)
 		}
@@ -366,7 +475,7 @@ func handleInstall(args []string) {
 			fmt.Printf("go %s 已经安装\n", ver)
 			os.Exit(0)
 		}
-		url := fmt.Sprintf("https://dl.google.com/go/go%s.linux-amd64.tar.gz", ver)
+		url := fmt.Sprintf("https://dl.google.com/go/go%s.linux-amd64.tar.gz", ver, ver)
 		tmpTar := filepath.Join(nopRoot, "tmp", fmt.Sprintf("go-%s.tar.gz", ver))
 		_ = os.MkdirAll(filepath.Join(nopRoot, "tmp"), 0755)
 
