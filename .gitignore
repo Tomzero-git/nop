@@ -5,6 +5,7 @@ nop.exe    # Windows
 # Go项目
 *.log
 go.sum
+dist/
 
 # 编辑器配置
 .idea/
