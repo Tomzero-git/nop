@@ -211,6 +211,17 @@ func cmdInstall(lang, ver, dist string) error {
 	if err := validateVersion(ver); err != nil {
 		return err
 	}
+	// 模糊版本号（22 / 1.23 / 3.12）先向官方索引解析出具体补丁号
+	if isFuzzy(ver) {
+		exact, err := resolveRemote(lang, ver)
+		if err != nil {
+			return err
+		}
+		if exact != normalizeSpec(ver) {
+			say("fuzzy_resolved", ver, exact)
+		}
+		ver = exact
+	}
 	if dist != "" && lang != "java" {
 		return errf("install_dist_only_java", lang)
 	}

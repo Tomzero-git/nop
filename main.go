@@ -25,6 +25,7 @@ const (
 	cmdNameGlobal  = "global"
 	cmdNameList    = "list"
 	cmdNameRemove  = "remove"
+	cmdNameUninst  = "uninstall"
 	cmdNameCache   = "cache"
 	cmdNameLocal   = "local"
 	cmdNameExec    = "exec"
@@ -85,7 +86,7 @@ func dispatch(c command) error {
 		return cmdGlobal(c.lang, c.version)
 	case cmdNameList:
 		return cmdList(c.lang)
-	case cmdNameRemove:
+	case cmdNameRemove, cmdNameUninst:
 		return cmdRemove(c.lang, c.version)
 	case cmdNameCache:
 		switch c.sub {
@@ -145,7 +146,7 @@ func parseArgs(args []string) (command, error) {
 		}
 		c.lang, c.version = pos[0], pos[1]
 		return c, nil
-	case cmdNameGlobal, cmdNameRemove:
+	case cmdNameGlobal, cmdNameRemove, cmdNameUninst:
 		c.name = firstArg
 		if len(args) < 3 {
 			return c, errf("err_usage_global_remove", firstArg)

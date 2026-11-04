@@ -370,6 +370,17 @@ func cmdLocal(lang, ver string, unset bool) error {
 	if err := validateVersion(ver); err != nil {
 		return err
 	}
+	// 模糊版本号落盘前先解析成具体版本，.nop.toml 里只存可复现的完整版本号
+	if isFuzzy(ver) {
+		exact, err := resolveRemote(lang, ver)
+		if err != nil {
+			return err
+		}
+		if exact != normalizeSpec(ver) {
+			say("fuzzy_resolved", ver, exact)
+		}
+		ver = exact
+	}
 	if !found {
 		file = filepath.Join(cwd, projectFileName)
 	}

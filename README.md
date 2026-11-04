@@ -65,11 +65,19 @@ curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/install.sh
 
 ```bash
 nop install node 22.0.0              # node / python / go / java / rust
+nop install node 22                  # 模糊版本：解析到 22 的最新补丁版
 nop install java 21 --dist temurin   # 跳过交互直接指定 JDK 发行版
 nop global node 22.0.0               # 设全局版本：只建链接，不改 shell
 nop list                             # 已安装版本，标注 (global) / (local)
-nop remove python 3.11.0
+nop uninstall python 3.11.0          # 删除某个已装版本，等同于 nop remove
+nop uninstall node 22                # 删掉 22 下最高的已装版本
 ```
+
+版本号可以只写前缀（`22` / `1.23` / `3.12`）：
+
+- `install` 会查该语言官方索引，取这个主版本下最新的补丁版再装；
+- `global` / `uninstall` 只看本地已装版本，挑其中最高的，不联网；
+- `.nop.toml` 与 `nop exec` 要求完整版本号 —— 项目配置必须能复现，不能留在“22 之类的”悬念上。
 
 项目级声明：
 

@@ -560,6 +560,44 @@ var messages = map[string]map[string]string{
 		"en": "→ PATH injected, entering subshell: %s (exit to leave, parent env untouched)\n",
 	},
 
+	// ---------- 模糊版本号 ----------
+	"fuzzy_resolved": {
+		"zh": "→ 版本 %s 解析为 %s\n",
+		"en": "→ Version %s resolved to %s\n",
+	},
+	"fuzzy_pick": {
+		"zh": "→ %s 匹配到已安装版本 %s\n",
+		"en": "→ %s matched installed version %s\n",
+	},
+	"fuzzy_multi_match": {
+		"zh": "ℹ️  匹配到多个已安装版本：%s，使用最高的 %s\n",
+		"en": "ℹ️  Multiple installed versions match: %s, using the highest: %s\n",
+	},
+	"err_fuzzy_no_installed": {
+		"zh": "%s 没有匹配 \"%s\" 的已安装版本；当前已安装：%s\n",
+		"en": "%s has no installed version matching \"%s\"; installed: %s\n",
+	},
+	"fuzzy_none": {
+		"zh": "无",
+		"en": "none",
+	},
+	"err_fuzzy_unsupported": {
+		"zh": "%s 不支持模糊版本号，请写完整版本号\n",
+		"en": "Fuzzy versions are not supported for %s, please specify a full version\n",
+	},
+	"err_fuzzy_query": {
+		"zh": "查询版本索引失败：%s（%v）\n",
+		"en": "Failed to query the version index: %s (%v)\n",
+	},
+	"err_fuzzy_parse": {
+		"zh": "解析版本索引失败：%s（%v）\n",
+		"en": "Failed to parse the version index: %s (%v)\n",
+	},
+	"err_fuzzy_no_match": {
+		"zh": "找不到匹配 %s 的版本（%s）\n",
+		"en": "No version matching %s found (%s)\n",
+	},
+
 	// ---------- 版本信息 ----------
 	"version_info": {
 		"zh": "v%s %s %s\n",

@@ -148,6 +148,9 @@ func cmdGlobal(lang, ver string) error {
 	if err := validateVersion(ver); err != nil {
 		return err
 	}
+	if ver, err = resolveInstalledArg(lang, ver); err != nil {
+		return err
+	}
 	dir, err := versionDir(lang, ver)
 	if err != nil {
 		return err
@@ -298,6 +301,9 @@ func cmdRemove(lang, ver string) error {
 		return err
 	}
 	if err := validateVersion(ver); err != nil {
+		return err
+	}
+	if ver, err = resolveInstalledArg(lang, ver); err != nil {
 		return err
 	}
 	dir, err := versionDir(lang, ver)
@@ -500,6 +506,7 @@ var helpLinesZh = []string{
 	"              --dist temurin|corretto|zulu|graalvm 可跳过交互直接指定",
 	"        macOS 安装完成后自动清除 quarantine 隔离属性",
 	"        所有语言安装完成后都会校验可执行文件能否正常运行",
+	"        版本号支持模糊写法：install node 22 会解析到该主版本的最新补丁版",
 	"",
 	"  global <lang> <version>",
 	"        设置机器全局默认版本，仅创建链接（软链接 / mklink /D），不修改 shell 配置",
@@ -507,8 +514,9 @@ var helpLinesZh = []string{
 	"  list [lang]",
 	"        列出已安装版本，并标注 (global) / (local) 来源；不带 lang 时列出全部语言",
 	"",
-	"  remove <lang> <version>",
-	"        删除该语言的单个指定版本，仅操作 versions 目录，不改动其他配置",
+	"  remove / uninstall <lang> <version>",
+	"        删除该语言的单个指定版本（uninstall 与 remove 等价），仅操作 versions 目录",
+	"        版本号可用模糊写法：uninstall node 22 会删掉该主版本下最高的已装版本",
 	"",
 	"【项目级版本（v0.4）】",
 	"  local [lang] [version] [--unset]",
@@ -574,6 +582,7 @@ var helpLinesEn = []string{
 	"              --dist temurin|corretto|zulu|graalvm skips the menu",
 	"        macOS: the quarantine attribute is cleared after installation",
 	"        Every language is verified by launching the installed binary before reporting success",
+	"        Fuzzy versions work too: install node 22 resolves to the latest 22.x patch release",
 	"",
 	"  global <lang> <version>",
 	"        Set the machine-wide default, links only (symlink / mklink /D), no shell config touched",
@@ -581,8 +590,9 @@ var helpLinesEn = []string{
 	"  list [lang]",
 	"        List installed versions, tagged (global) / (local); omit lang to list every language",
 	"",
-	"  remove <lang> <version>",
-	"        Remove one version of one language; touches only the versions directory",
+	"  remove / uninstall <lang> <version>",
+	"        Remove one version of one language (uninstall is an alias); touches only versions/",
+	"        Fuzzy versions work too: uninstall node 22 removes the highest installed 22.x",
 	"",
 	"[Per-project versions (v0.4)]",
 	"  local [lang] [version] [--unset]",

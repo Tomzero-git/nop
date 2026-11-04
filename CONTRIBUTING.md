@@ -41,6 +41,7 @@ go vet ./...
 | `lang.go` | 各语言与 JDK 发行版的下载、解压、校验、安装 |
 | `platform.go` | 各生态的命名映射（node / go / rust / adoptium / corretto / zulu / graalvm 的 OS、架构、扩展名） |
 | `platform_unix.go` / `platform_windows.go` | 符号链接与终端交互的平台差异（`os.Symlink` / `mklink /D`） |
+| `version_resolve.go` | 模糊版本号解析（本地已装版本前缀匹配 / 官方索引查最新补丁版） |
 | `project.go` | `.nop.toml` 读写与项目根查找 |
 | `exec.go` | `nop exec` 的版本解析与 PATH 注入 |
 | `i18n.go` | 中英文消息表与语言探测 |

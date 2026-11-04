@@ -99,7 +99,17 @@ func downloadFile(url, destPath string) error {
 }
 
 func fetchText(url string) (string, error) {
-	resp, err := http.Get(url)
+	return fetchTextTimeout(url, 0)
+}
+
+// fetchTextTimeout 与 fetchText 相同，但带超时；timeout<=0 表示不设超时。
+// 版本索引查询这类"等待用户"的请求必须有超时，否则网络半死时会卡住整个命令。
+func fetchTextTimeout(url string, timeout time.Duration) (string, error) {
+	client := http.DefaultClient
+	if timeout > 0 {
+		client = &http.Client{Timeout: timeout}
+	}
+	resp, err := client.Get(url)
 	if err != nil {
 		return "", err
 	}
