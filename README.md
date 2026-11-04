@@ -2,201 +2,131 @@
 
 **探索本真之境**
 
-多语言运行时与 GPU 计算栈的统一版本管理器。
+多语言运行时版本管理器。
 
 不 hook · 不 shim · 不伪装。你的系统，我不碰。
 
 ---
 
-## 哲学
+## 它是什么
 
-现有的版本管理器有两种思路：
+现有版本管理器有两条路：往 shell 里 `eval "$(xxx init)"` 注入 hook，或者往磁盘里塞一层 shim 垫片拦截命令。
 
-1. **往你的 shell 里塞东西** —— `eval "$(xxx init)"`、hook、函数注入、PATH 劫持
-2. **往你的磁盘里塞垫片** —— shim 目录、几十个符号链接做命令拦截
+NOP 走第三条：**软链接 + 子进程隔离**。
 
-NOP 选了第三条路：**软链接 + 子进程隔离**（v0.3 已实现软链接全局切换，`nop exec` 子进程隔离为保留命令，v0.4 完成）。
+- `nop global` 只改 `~/.nop/current/<lang>` 这一层链接，不碰任何 shell 配置
+- `nop local` 只写一个 `.nop.toml`，纯声明，无副作用
+- `nop exec` 在自己的进程里拼好 PATH 再交给子进程，父 shell 一个字节都没被碰过
 
-`nop global` 只创建 `~/.nop/current/<lang>` 的符号链接，不修改任何 shell 配置。你的 shell 干干净净，版本切换靠链接指向。
+支持 Node.js / Python / Go / Java / Rust，Linux / macOS / Windows（amd64 · arm64），Go 单静态二进制，下载即用。
 
-> 你的系统本来就该是干净的。NOP 不往里塞任何多余的东西。
-
----
-
-## 核心特性
-
-- 🛡 **零注入** — 不往 shell 注入任何函数，不需要 `eval "$(nop init)"`
-- 🔗 **纯软链接切换** — 版本切换靠符号链接，不用 shim 垫片拦截
-- ⚡ **子进程隔离** — `nop exec` 在子进程中设环境，父 shell 不受影响（v0.4 完成）
-- 📦 **单静态二进制** — Go 编译，无运行时依赖，下载即可用
-- 🖥 **跨平台** — Linux / macOS（amd64 + arm64），Windows v0.4 设计确认 `mklink /d`
-- 🤖 **AI 企业友好** — CI 环境、容器、WDAC 策略下均可运行
+CUDA / ROCM 这类 GPU 计算栈暂不在范围内，v1.0 之后再考虑。
 
 ---
 
-## 当前状态（v0.3）
+## 安装
 
-| 平台 | 状态 |
-|------|------|
-| Linux (amd64/arm64) | ✅ 可用 |
-| macOS (amd64/arm64) | ✅ 可用 |
-| Windows | 🚧 v0.4（设计已确认 `mklink /d`） |
+Linux / macOS，自动识别 amd64 / arm64：
 
-| 功能 | 状态 |
-|------|------|
-| `nop install` — 下载并安装运行时 | ✅ 已实现 |
-| `nop global` — 软链接切换全局版本 | ✅ 已实现 |
-| `nop list` — 列出已安装版本 | ✅ 已实现 |
-| `nop remove` — 删除指定版本 | ✅ 已实现 |
-| `nop cache` — 缓存管理（clean/list） | ✅ 已实现 |
-| `nop local` — 项目级版本声明 | 🚧 保留命令，v0.4 |
-| `nop exec` — 子进程级版本隔离执行 | 🚧 保留命令，v0.4 |
-| 兼容 `.nvmrc` / `.python-version` 等 | 🚧 v0.4 |
-| CUDA / ROCM 管理 | 🚧 v0.5 |
-| TUI 选择器 | 🚧 v0.6 |
+```bash
+curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/install.sh | bash
+```
 
----
+Windows（PowerShell）：
 
-## 支持的运行时
+```powershell
+irm https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/install.ps1 -OutFile $env:TEMP\nop.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\nop.ps1
+```
 
-| 类别 | 支持项 | 状态 |
-|------|--------|------|
-| 语言 | Node.js · Python · Go · Java · Rust | ✅ v0.3 已实现 |
-| GPU 栈 | CUDA · ROCM | 🚧 v0.5 规划 |
-| 兼容文件 | `.nvmrc` · `.node-version` · `.python-version` · `.go-version` · `.java-version` · `.rust-toolchain` | 🚧 v0.4 规划 |
+装到 `~/.local/bin/nop`（Windows 为 `%LOCALAPPDATA%\nop\nop.exe`），可选加入用户级 PATH，不碰系统变量。
 
-版本优先级：`命令行显式指定 > .nop.toml > 单文件 > 全局版本`
+不想用脚本，就直接拿二进制（`nop-<os>-<arch>[.exe]`）丢进 PATH：
 
----
+```bash
+curl -LO https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/nop-linux-amd64
+chmod +x nop-linux-amd64 && sudo mv nop-linux-amd64 /usr/local/bin/nop
+```
 
-## 快速开始
+卸载：
 
-### 安装（推荐：install.sh 自动检测系统）
+```bash
+curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/install.sh | bash -s uninstall
+# 或者：rm -f ~/.local/bin/nop && rm -rf ~/.nop
+```
 
-bash
-
-Linux / macOS — 自动检测架构（amd64 / arm64）并安装
-
-curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.3/install.sh | bash
-
-验证
-
-nop --version
-
-输出：nop v0.3.0 linux amd64
-
-或 nop v0.3.0 darwin arm64（Apple Silicon Mac）
-
-
-脚本会自动完成：
-- 检测操作系统（Linux / macOS）和架构（amd64 / arm64）
-- 下载对应二进制到 `~/.local/bin/nop`
-- 询问是否将 `~/.local/bin` 加入 PATH
-
-### 手动安装（不使用 install.sh）
-
-bash
-
-Linux amd64
-
-curl -LO https://gitcode.com/Tomzero-git/nop/releases/download/v0.3/nop-linux-amd64
-
-chmod +x nop-linux-amd64
-
-sudo mv nop-linux-amd64 /usr/local/bin/nop
-
-macOS Apple Silicon (arm64)
-
-curl -LO https://gitcode.com/Tomzero-git/nop/releases/download/v0.3/nop-darwin-arm64
-
-chmod +x nop-darwin-arm64
-
-sudo mv nop-darwin-arm64 /usr/local/bin/nop
-
-
-### 卸载
-
-bash
-
-使用 install.sh 卸载（交互式确认）
-
-curl -fsSL https://gitcode.com/Tomzero-git/nop/releases/download/v0.3/install.sh | bash -s uninstall
-
-或手动卸载
-
-rm -f ~/.local/bin/nop
-
-rm -rf ~/.nop
-
-
-> Windows 用户请等待 v0.4。设计已确认使用 `mklink /d`（目录软链接），不碰 junction。
+```powershell
+& ([scriptblock]::Create((irm https://gitcode.com/Tomzero-git/nop/releases/download/v0.4/install.ps1))) uninstall
+```
 
 ---
 
-### 用法
+## 用法
 
-bash
-
-安装指定版本
-
-nop install node 22.0.0
-
-nop install python 3.12.0
-
-nop install java 21 --dist temurin
-
-nop install go 1.23.6
-
-nop install rust 1.82.0
-
-设置全局版本（创建软链接，不修改 shell 配置）
-
-nop global node 22.0.0
-
-列出已安装版本
-
-nop list
-
-nop list node
-
-删除指定版本
-
+```bash
+nop install node 22.0.0              # node / python / go / java / rust
+nop install java 21 --dist temurin   # 跳过交互直接指定 JDK 发行版
+nop global node 22.0.0               # 设全局版本：只建链接，不改 shell
+nop list                             # 已安装版本，标注 (global) / (local)
 nop remove python 3.11.0
+```
 
-缓存管理
+项目级声明：
 
-nop cache list              # 查看各语言磁盘占用
+```bash
+nop local node 22.0.0     # 写入 .nop.toml，保留文件里已有的注释与内容
+nop local                 # 查看当前项目的声明
+nop local node --unset    # 移除该语言的声明
+```
 
-nop cache clean node -y     # 清空 node 所有缓存版本
+```toml
+# .nop.toml
+node = "22.0.0"
+python = "3.12.0"
+```
 
-nop cache clean -y          # 清空全部缓存
+在子目录里也能命中：nop 像找 `.git` 一样逐级向上查找最近的 `.nop.toml`。
 
+子进程隔离：
 
-### 工作原理（v0.3）
+```bash
+nop exec npm test       # 只给这一条命令注入 PATH
+nop exec -- node -v     # 显式分隔，避免参数被 nop 解析
+nop exec                # 不带命令：开一个带好运行时的子 shell
+```
 
-text
+版本优先级：`命令行显式指定 > .nop.toml > 全局版本`。项目锁定的版本没装会直接报错，不会静默降级。
+命令模式不打印任何横幅，输出与退出码原样透传，CI 里可以放心用。
 
+缓存：
+
+```bash
+nop cache list            # 各语言磁盘占用
+nop cache clean node -y   # 清空 node 的所有版本
+```
+
+---
+
+## 工作原理
+
+```text
 ~/.nop/
+├── versions/<lang>/<version>/                    # 真实安装目录
+├── current/<lang> -> versions/<lang>/<version>   # 全局链接（Windows 为 mklink /D）
+├── tmp/                                          # 下载暂存
+└── nop.toml                                      # 可选全局配置（如界面语言）
+```
 
-├── versions/<lang>/<version>/   # 实际安装目录
+`nop global` 只动 `current/<lang>`。把 `~/.nop/current/<lang>/bin` 加进 PATH 一次，之后切版本只改链接，PATH 不用再动。
 
-├── current/<lang> -> versions/<lang>/<version>  # 全局软链接
+`nop exec` 是另一条路：把命中版本的可执行目录临时前置到 PATH，随进程退出即消失。
 
-├── tmp/                         # 下载暂存
-
-
-`nop global` 只操作 `current/<lang>` 符号链接。你需要手动将 `~/.nop/current/<lang>/bin` 加入 PATH（一次性操作），之后切换版本只需 `nop global`，PATH 不用再动。
-
-### 与 shell 的关系
-
-**NOP 不修改任何 shell 配置。** 不会往 `.bashrc`、`.zshrc`、PowerShell Profile 里写任何东西。没有 `eval "$(nop init)"`，没有 hook，没有 shim。
-
-如需在终端直接使用运行时，手动将以下路径加入 PATH（以 Node.js 为例）：
-
-bash
-
-export PATH=" HOME/.nop/current/node/bin: PATH"
-
+```text
+nop exec npm test
+   ├─ 解析：.nop.toml(node=22.0.0) > current/node(20.11.0)
+   ├─ 前置：~/.nop/versions/node/22.0.0/bin
+   └─ 执行 npm test（退出码原样带回）
+```
 
 ---
 
@@ -204,83 +134,29 @@ export PATH=" HOME/.nop/current/node/bin: PATH"
 
 | | mise / fnm / nvm | NOP |
 |--|-----------------|-----|
-| shell 侵入 | `eval` hook，注入函数 | **零侵入，不修改任何配置** |
-| 版本切换 | shim 垫片拦截 | **软链接，直接指向真实二进制** |
-| 配置 | 多层文件，优先级复杂 | **`~/.nop/current/` 一层链接** |
-| 二进制 | Rust，体积大，冷启动慢 | **Go 单静态二进制，秒启** |
-| CUDA / ROCM | 不支持 | **v0.5 规划** |
-| Windows | shim 逻辑复杂 | **v0.4 设计确认 mklink /d** |
+| shell 侵入 | `eval` hook，注入函数 | 零侵入，不改任何配置 |
+| 版本切换 | shim 垫片拦截 | 软链接，直指真实二进制 |
+| 项目级版本 | 要 hook 才能自动切换 | `.nop.toml` + `nop exec`，显式生效 |
+| 配置 | 多层文件，优先级复杂 | `~/.nop/current/` 一层链接 |
+| 二进制 | Rust，体积大，冷启动慢 | Go 单静态二进制，秒启 |
+| Windows | shim 逻辑复杂 | 目录符号链接 `mklink /D` |
 
 ---
 
-## 开发计划
+## 已知限制
 
-> 当前版本：v0.3（核心架构已验证）
-
-### 已实现
-
-- [x] `nop install` — Node.js / Python / Go / Java / Rust
-- [x] `nop global` — 软链接切换全局版本
-- [x] `nop list` / `nop remove` / `nop cache`
-- [x] Linux & macOS (amd64/arm64)
-- [x] 零注入、纯软链接切换
-- [x] `install.sh` — 自动检测 OS/架构 + uninstall 支持
-
-### v0.4 — 打穿核心体验
-
-- [ ] `nop local` — 项目级版本声明（写入 `.nop.toml`）
-- [ ] `nop exec` — 子进程级版本隔离执行
-- [ ] 兼容单文件：`.nvmrc` / `.python-version` 等
-- [ ] Windows 支持：`mklink /d` 实现
-- [ ] `install.ps1 uninstall` 完善 Windows 支持
-
-### v0.5 — CUDA / ROCM 管理
-
-- [ ] CUDA 版本管理（Linux 优先，含驱动兼容性检测）
-- [ ] ROCM 版本管理
-- [ ] AI 企业场景：CI / 容器 / WDAC 策略
-
-### v0.6 — 百宝箱
-
-- [ ] `nop ci` — CI 环境版本切换
-- [ ] 数据库版本管理
-- [ ] TUI 选择器（bubbletea）
-
-### 已知限制
-
-- Windows：创建全局软链接需要管理员权限（v0.4 解决）
-- Python 源码编译依赖系统编译工具链（gcc/clang, zlib, libssl 等）
-- `nop exec` 子进程隔离在 v0.3 为保留命令，v0.4 实现
-
-### 全程原则
-
-**无 shim、不注入 shell 钩子，仅安装阶段可选一次性添加 PATH。**
+- Windows 建符号链接需要管理员权限或「开发者模式」；不想动链接可以只用 `nop exec`
+- Unix 上 Python 首次安装走源码编译，依赖 gcc / clang、zlib、libssl 等工具链
+- Windows 上 Python 使用 CPython 官方独立发行包，需要能访问 GitHub API
+- `nop exec` 只隔离版本，不隔离工作目录与文件系统
 
 ---
 
-## 社区行为指引
+## 参与
 
-欢迎参与 nop 项目交流！为维护友好的开源讨论氛围，请遵守下面的约定。
-
-### 交流原则
-
-1. **尊重所有开源项目与维护者。** nvm、fnm、pyenv、uv、mise 等都是非常优秀的工具，为开发者社区做出了巨大贡献。nop 的设计灵感来源于这些成熟项目，只是选择了一套不同的底层架构，不存在否定、替代或者推翻其他项目的目的。
-2. **友好讨论技术，理性对比不同方案的优缺点。** 欢迎讨论 nop 的优势与缺陷，但请勿恶意贬低、嘲讽其他开源项目。
-3. **技术观点可以不同，交流态度保持友善。** 对于引战、踩一捧一的言论，维护者会进行提醒。
-
-### 维护者备用回复
-
-> 感谢你对 nop 的喜爱。nop 的设计灵感，来源于这些成熟的上游工具。它们本身十分优秀，只是我个人不太喜欢 shim 这套架构，因此重新实现了一套不同的方案，并且整合它们的优点。
-> 请不要恶意贬低这些成熟项目，贬低上游工具，同样是对 nop 和整个开源社区的不尊重。
-
-### 持续对立抬杠备用回复
-
-> 不同版本管理器只是设计取舍不同，各有适用场景。nop 只是多一个选择，无意和其他项目对立，我们希望友好交流。
-
-### 如何有效提问题
-
-- 提交 issue 尽量带上操作系统、nop 版本、复现步骤。
-- 功能建议欢迎讨论，但请保持客观理性。
+- 提 issue 请带上操作系统、`nop --version` 输出和复现步骤。
+- 构建方式与代码约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 交流前请读一下 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)：nvm / fnm / pyenv / uv / mise 都是很优秀的项目，nop 只是换了一套底层架构，无意对立。
 
 ---
 

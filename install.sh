@@ -4,7 +4,7 @@ set -euo pipefail
 # ========== 配置 ==========
 BIN_DIR="$HOME/.local/bin"
 BINARY_NAME="nop"
-VERSION="v0.3"
+VERSION="v0.4"
 BASE_URL="https://gitcode.com/Tomzero-git/nop/releases/download/${VERSION}"
 
 # ========== 检测 OS ==========
@@ -12,9 +12,16 @@ RAW_OS="$(uname -s)"
 case "${RAW_OS}" in
   Linux*)   OS="linux" ;;
   Darwin*)  OS="darwin" ;;
+  MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    echo "❌ 检测到 Windows 环境（Git Bash / MSYS2 / Cygwin）"
+    echo "   Windows 请改用 PowerShell 安装脚本："
+    echo "   irm ${BASE_URL}/install.ps1 -OutFile \$env:TEMP\\install-nop.ps1"
+    echo "   powershell -ExecutionPolicy Bypass -File \$env:TEMP\\install-nop.ps1"
+    exit 1
+    ;;
   *)
     echo "❌ 不支持的操作系统: ${RAW_OS}"
-    echo "   目前仅支持 Linux 和 macOS"
+    echo "   目前仅支持 Linux、macOS 和 Windows（Windows 请用 install.ps1）"
     exit 1
     ;;
 esac

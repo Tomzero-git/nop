@@ -1,4 +1,5 @@
 package main
+
 /*
 i18n.go —— 国际化层
 只保留中文（zh）和英文（en）两种语言。
@@ -6,6 +7,7 @@ i18n.go —— 国际化层
 */
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -66,6 +68,18 @@ var messages = map[string]map[string]string{
 		"zh": "  (global, 已失效)",
 		"en": "  (global, broken)",
 	},
+	"list_mark_local": {
+		"zh": "  (local)",
+		"en": "  (local)",
+	},
+	"list_mark_both": {
+		"zh": "  (global, local)",
+		"en": "  (global, local)",
+	},
+	"list_project_file": {
+		"zh": "  项目声明：%s\n",
+		"en": "  Project file: %s\n",
+	},
 	"list_none_for_lang": {
 		"zh": "尚未安装任何 %s 版本\n",
 		"en": "No %s versions installed yet\n",
@@ -114,13 +128,21 @@ var messages = map[string]map[string]string{
 	},
 
 	// ---------- 缓存 ----------
+	"cache_scope_all": {
+		"zh": "全部语言的已安装版本",
+		"en": "all installed versions of every language",
+	},
+	"cache_scope_lang": {
+		"zh": "%s 的全部已安装版本",
+		"en": "all installed %s versions",
+	},
 	"cache_clean_warn": {
 		"zh": "⚠️  即将清空 %s（%s），释放约 %s\n",
 		"en": "⚠️  About to clear %s (%s), freeing ~%s\n",
 	},
 	"cache_clean_confirm": {
-		"zh": "确认清空？此操作不可恢复 (y/N) ",
-		"en": "Confirm clear? This cannot be undone (y/N) ",
+		"zh": "确认清空？此操作不可恢复",
+		"en": "Confirm clear? This cannot be undone",
 	},
 	"cache_clean_cancelled": {
 		"zh": "已取消\n",
@@ -139,23 +161,43 @@ var messages = map[string]map[string]string{
 		"en": "%s has no installed versions, nothing to clean\n",
 	},
 	"cache_list_header": {
-		"zh": "缓存根目录：%s\n\n语言        占用空间        版本数\n------------------------------------\n",
-		"en": "Cache root: %s\n\nLanguage      Size              Count\n------------------------------------\n",
+		"zh": "缓存根目录：%s\n\n",
+		"en": "Cache root: %s\n\n",
+	},
+	"cache_list_columns": {
+		"zh": "语言",
+		"en": "Language",
+	},
+	"cache_list_size": {
+		"zh": "占用空间",
+		"en": "Size",
+	},
+	"cache_list_versions": {
+		"zh": "版本数",
+		"en": "Count",
+	},
+	"cache_list_row": {
+		"zh": "  %s%s%s\n",
+		"en": "  %s%s%s\n",
+	},
+	"cache_count": {
+		"zh": "%d 个",
+		"en": "%d",
 	},
 	"cache_list_separator": {
-		"zh": "  ----------------------------------------\n",
-		"en": "  ----------------------------------------\n",
+		"zh": "  --------------------------------\n",
+		"en": "  --------------------------------\n",
 	},
 	"cache_list_total": {
 		"zh": "总计",
 		"en": "Total",
 	},
 	"cache_list_total_row": {
-		"zh": "  %s %s\n",
-		"en": "  %s %s\n",
+		"zh": "  %s%s\n",
+		"en": "  %s%s\n",
 	},
 	"cache_list_none": {
-		"" : "暂无任何缓存版本\n",
+		"zh": "暂无任何缓存版本\n",
 		"en": "No cached versions yet\n",
 	},
 	"cache_list_no_dir": {
@@ -384,7 +426,7 @@ var messages = map[string]map[string]string{
 	},
 	"err_usage_cache": {
 		"zh": "用法：nop cache <clean|list> [lang] [-y]\n",
-		"en": "Usage: nop cache <clean|list> [lang> [-y]\n",
+		"en": "Usage: nop cache <clean|list> [lang] [-y]\n",
 	},
 	"err_too_many_args": {
 		"zh": "参数过多：%s\n",
@@ -407,8 +449,8 @@ var messages = map[string]map[string]string{
 		"en": "Operation denied on path outside ~/.nop: %s\n",
 	},
 	"err_unsupported_lang": {
-		"zh": "不支持的语言：%s（v0.3 支持：%s）\n",
-		"en": "Unsupported language: %s (v0.3 supports: %s)\n",
+		"zh": "不支持的语言：%s（支持：%s）\n",
+		"en": "Unsupported language: %s (supported: %s)\n",
 	},
 	"err_empty_version": {
 		"zh": "版本号不能为空\n",
@@ -430,13 +472,9 @@ var messages = map[string]map[string]string{
 		"zh": "Go 需要完整的版本号，例如 1.23.6（当前输入：%s）\n",
 		"en": "Go requires full version, e.g. 1.23.6 (got: %s)\n",
 	},
-	"err_unsupported_arch": {
-		"zh": "不支持的 CPU 架构：%s（nop v0.3 仅支持 amd64 / arm64）\n",
-		"en": "Unsupported architecture: %s (nop v0.3 only supports amd64 / arm64)\n",
-	},
-	"err_unsupported_os": {
-		"zh": "不支持的操作系统：%s（nop v0.3 仅支持 linux / darwin）\n",
-		"en": "Unsupported OS: %s (nop v0.3 only supports linux / darwin)\n",
+	"err_platform": {
+		"zh": "不支持的平台：%s/%s（nop v0.4 支持 linux / darwin / windows on amd64 / arm64）\n",
+		"en": "Unsupported platform: %s/%s (nop v0.4 supports linux / darwin / windows on amd64 / arm64)\n",
 	},
 	"err_unsupported_dist": {
 		"zh": "不支持的 JDK 发行版：%s（可选：%s）\n",
@@ -447,10 +485,297 @@ var messages = map[string]map[string]string{
 		"en": "Installation completed but no executable found: %s (tried: %s)\n",
 	},
 
+	"local_no_file": {
+		"zh": "当前目录及上层未找到 %s\n",
+		"en": "No %s found in this directory or any parent\n",
+	},
+	"local_no_file_hint": {
+		"zh": "提示：nop local <lang> <version> 会在当前目录创建 %s\n",
+		"en": "Hint: nop local <lang> <version> creates %s here\n",
+	},
+	"local_file_header": {
+		"zh": "项目文件：%s\n",
+		"en": "Project file: %s\n",
+	},
+	"local_empty": {
+		"zh": "  （还没有任何版本声明）\n",
+		"en": "  (no version declared yet)\n",
+	},
+	"local_mark_missing": {
+		"zh": "(未安装)",
+		"en": "(not installed)",
+	},
+	"local_set_ok": {
+		"zh": "✅ 已写入项目声明：%s %s → %s\n",
+		"en": "✅ Project pinned: %s %s → %s\n",
+	},
+	"local_unset_ok": {
+		"zh": "✅ 已移除项目声明：%s（%s）\n",
+		"en": "✅ Project pin removed: %s (%s)\n",
+	},
+	"local_unset_none": {
+		"zh": "%s 没有项目级声明，无需移除\n",
+		"en": "%s has no project-level pin, nothing to remove\n",
+	},
+	"local_query_absent": {
+		"zh": "%s 未在项目声明中指定，将回退到全局版本\n",
+		"en": "%s is not pinned in this project, falls back to the global version\n",
+	},
+	"local_query_ok": {
+		"zh": "%s = %s（%s）\n",
+		"en": "%s = %s (%s)\n",
+	},
+	"local_install_hint": {
+		"zh": "   该版本尚未安装：nop install %s %s\n",
+		"en": "   This version is not installed yet: nop install %s %s\n",
+	},
+	"local_exec_hint": {
+		"zh": "   在项目里生效：nop exec（开子 shell）或 nop exec <command>\n",
+		"en": "   Apply it in this project: nop exec (subshell) or nop exec <command>\n",
+	},
+
+	// ---------- 子进程隔离（nop exec） ----------
+	"exec_project": {
+		"zh": "→ 项目：%s\n",
+		"en": "→ Project: %s\n",
+	},
+	"exec_banner": {
+		"zh": "→ 子进程运行时：\n",
+		"en": "→ Subprocess runtimes:\n",
+	},
+	"exec_line": {
+		"zh": "   %s%s %s\n",
+		"en": "   %s%s %s\n",
+	},
+	"exec_source_local": {
+		"zh": "(local .nop.toml)",
+		"en": "(local .nop.toml)",
+	},
+	"exec_source_global": {
+		"zh": "(global)",
+		"en": "(global)",
+	},
+	"exec_shell": {
+		"zh": "→ PATH 已临时注入，进入子 shell：%s（exit 退出，父环境不受影响）\n",
+		"en": "→ PATH injected, entering subshell: %s (exit to leave, parent env untouched)\n",
+	},
+
 	// ---------- 版本信息 ----------
 	"version_info": {
-		"zh": "nop v%s %s/%s\n",
-		"en": "nop v%s %s/%s\n",
+		"zh": "v%s %s %s\n",
+		"en": "v%s %s %s\n",
+	},
+
+	// ---------- 安装：分支与错误 ----------
+	"install_msi": {
+		"zh": "→ 正在静默安装 MSI 到：%s\n",
+		"en": "→ Installing MSI silently to: %s\n",
+	},
+	"install_python_src_download": {
+		"zh": "→ 正在下载 CPython 源码：%s\n",
+		"en": "→ Downloading CPython source: %s\n",
+	},
+	"install_python_src_extract": {
+		"zh": "→ 正在解压源码\n",
+		"en": "→ Extracting source\n",
+	},
+	"err_artifact_flow": {
+		"zh": "语言 %s 不走预编译包安装流程\n",
+		"en": "Language %s does not use the prebuilt package flow\n",
+	},
+	"err_zulu_query": {
+		"zh": "查询 Azul Zulu 下载地址失败：%v\n",
+		"en": "Failed to query Azul Zulu download URL: %v\n",
+	},
+	"err_zulu_parse": {
+		"zh": "解析 Azul Zulu 返回结果失败：%v\n",
+		"en": "Failed to parse Azul Zulu response: %v\n",
+	},
+	"err_zulu_no_bundle": {
+		"zh": "Azul Zulu 未提供 JDK %s 的安装包下载地址\n",
+		"en": "Azul Zulu provides no download for JDK %s\n",
+	},
+	"err_deploy": {
+		"zh": "部署到 versions 目录失败：%v\n",
+		"en": "Failed to deploy into versions directory: %v\n",
+	},
+	"err_rust_layout": {
+		"zh": "Rust 发行包结构异常，缺少 install.sh：%s\n",
+		"en": "Malformed Rust package, install.sh missing: %s\n",
+	},
+	"err_rust_script": {
+		"zh": "Rust 安装脚本执行失败：%v\n",
+		"en": "Rust install script failed: %v\n",
+	},
+	"err_msi_fail": {
+		"zh": "MSI 安装失败：%v\n",
+		"en": "MSI installation failed: %v\n",
+	},
+	"err_msi_no_binary": {
+		"zh": "MSI 安装后未找到可执行文件：%s\n",
+		"en": "No executable found after MSI install: %s\n",
+	},
+	"err_src_layout": {
+		"zh": "源码目录结构异常：%s\n",
+		"en": "Malformed source directory: %s\n",
+	},
+	"err_configure": {
+		"zh": "configure 失败：%v\n",
+		"en": "configure failed: %v\n",
+	},
+	"err_make": {
+		"zh": "make 失败：%v\n",
+		"en": "make failed: %v\n",
+	},
+	"err_make_install": {
+		"zh": "make install 失败：%v\n",
+		"en": "make install failed: %v\n",
+	},
+	"err_verify_binary": {
+		"zh": "可执行文件校验失败：%v\n输出：%s\n",
+		"en": "Binary verification failed: %v\nOutput: %s\n",
+	},
+
+	// ---------- Windows Python（独立发行包） ----------
+	"python_win_title": {
+		"zh": "===== Python Windows 安装说明 =====\n",
+		"en": "===== Python on Windows =====\n",
+	},
+	"python_win_note1": {
+		"zh": "· Windows 不做源码编译，使用 CPython 官方独立发行包（python-build-standalone）\n",
+		"en": "· No source build on Windows; uses CPython standalone build (python-build-standalone)\n",
+	},
+	"python_win_note2": {
+		"zh": "· 解压即用，不依赖 MSVC / Visual Studio\n",
+		"en": "· Extract and run, no MSVC / Visual Studio required\n",
+	},
+	"python_win_footer": {
+		"zh": "==================================\n",
+		"en": "==================================\n",
+	},
+	"python_win_query": {
+		"zh": "→ 正在查询最新发布信息\n",
+		"en": "→ Querying latest release\n",
+	},
+	"err_pbs_query": {
+		"zh": "查询 CPython 独立发行包失败（需能访问 GitHub API）：%v\n",
+		"en": "Failed to query CPython standalone builds (GitHub API required): %v\n",
+	},
+	"err_pbs_parse": {
+		"zh": "解析发布信息失败：%v\n",
+		"en": "Failed to parse release info: %v\n",
+	},
+	"err_pbs_no_asset": {
+		"zh": "未在最新发布中找到 CPython %s 的 Windows 包（目标：%s）\n",
+		"en": "No Windows build of CPython %s in the latest release (target: %s)\n",
+	},
+	"err_pbs_no_triple": {
+		"zh": "当前平台缺少 Python 独立发行包的目标三元组\n",
+		"en": "Python standalone target triple unknown for this platform\n",
+	},
+
+	// ---------- 下载 / 校验错误 ----------
+	"download_progress": {
+		"zh": "\r→ 下载进度：%.1f%% (%s / %s)    ",
+		"en": "\r→ Downloading: %.1f%% (%s / %s)    ",
+	},
+	"download_progress_unknown": {
+		"zh": "\r→ 已下载：%s    ",
+		"en": "\r→ Downloaded: %s    ",
+	},
+	"err_checksum_fetch": {
+		"zh": "拉取校验文件失败：%v\n",
+		"en": "Failed to fetch checksum file: %v\n",
+	},
+	"err_checksum_notfound": {
+		"zh": "在校验文件中找不到 %s\n",
+		"en": "Checksum for %s not found in checksum file\n",
+	},
+	"err_hash_calc": {
+		"zh": "计算本地文件哈希失败：%v\n",
+		"en": "Failed to hash local file: %v\n",
+	},
+	"err_hash_mismatch": {
+		"zh": "哈希校验不匹配！预期:%s 本地:%s\n",
+		"en": "Checksum mismatch! expected: %s local: %s\n",
+	},
+	"err_abs_path": {
+		"zh": "非法绝对路径：%s\n",
+		"en": "Illegal absolute path: %s\n",
+	},
+	"err_illegal_path": {
+		"zh": "非法路径：%s\n",
+		"en": "Illegal path: %s\n",
+	},
+
+	// ---------- 缓存删除错误 ----------
+	"cache_clean_noninteractive": {
+		"zh": "当前不是交互终端，请显式加 -y / --yes 确认清理（CI 推荐：nop cache clean%s -y）\n",
+		"en": "Not an interactive terminal; pass -y / --yes to confirm (CI: nop cache clean%s -y)\n",
+	},
+	"cache_clean_item_fail": {
+		"zh": "⚠️ 清理失败：%s\n",
+		"en": "⚠️ Cleanup failed: %s\n",
+	},
+	"err_cache_clean_partial": {
+		"zh": "部分清理失败，已成功删除的条目不受影响\n",
+		"en": "Partial cleanup failed; already removed entries are unaffected\n",
+	},
+	"err_remove_fail": {
+		"zh": "删除失败：%v\n",
+		"en": "Delete failed: %v\n",
+	},
+	"err_platform_short": {
+		"zh": "当前系统不支持 Python 源码编译\n",
+		"en": "Python source build is not supported on this system\n",
+	},
+	"err_toolchain_missing": {
+		"zh": "编译工具链缺失：%s\n",
+		"en": "Build toolchain missing: %s\n",
+	},
+
+	// ---------- Windows 链接 ----------
+	"err_link_privilege": {
+		"zh": "创建符号链接失败：%v\n%s\n提示：Windows 创建符号链接需要管理员权限，或在「设置 → 系统 → 开发者选项」中开启「开发者模式」\n",
+		"en": "Failed to create symlink: %v\n%s\nHint: Windows requires admin rights, or enable Developer Mode in Settings → System → For developers\n",
+	},
+	"err_link_create": {
+		"zh": "创建符号链接失败：%v\n提示：请以管理员身份运行，或开启「开发者模式」\n",
+		"en": "Failed to create symlink: %v\nHint: run as administrator, or enable Developer Mode\n",
+	},
+
+	// ---------- 项目声明 / exec 错误 ----------
+	"err_write_project": {
+		"zh": "写入 %s 失败：%v\n",
+		"en": "Failed to write %s: %v\n",
+	},
+	"err_usage_local_unset": {
+		"zh": "用法：nop local <lang> --unset\n",
+		"en": "Usage: nop local <lang> --unset\n",
+	},
+	"err_local_unset_conflict": {
+		"zh": "--unset 与版本号不能同时使用\n",
+		"en": "--unset cannot be combined with a version\n",
+	},
+	"err_exec_no_runtime": {
+		"zh": "未找到任何可用的运行时版本：请先 nop install <lang> <version>，或用 nop local 声明项目版本\n",
+		"en": "No usable runtime found: run nop install <lang> <version>, or pin versions with nop local\n",
+	},
+	"err_exec_setpath": {
+		"zh": "设置 PATH 失败：%v\n",
+		"en": "Failed to set PATH: %v\n",
+	},
+	"err_exec_pinned_missing": {
+		"zh": "项目声明的 %s %s 尚未安装，请先执行：nop install %s %s\n",
+		"en": "Project pins %s %s but it is not installed; run: nop install %s %s\n",
+	},
+	"err_exec_notfound": {
+		"zh": "找不到命令：%s（nop exec 只注入了运行时 PATH）\n",
+		"en": "Command not found: %s (nop exec only injects runtime PATH)\n",
+	},
+	"err_exec_run": {
+		"zh": "执行 %s 失败：%v\n",
+		"en": "Failed to run %s: %v\n",
 	},
 }
 
@@ -520,6 +845,47 @@ func say(key string, args ...any) {
 		}
 	}
 	fmt.Printf("[%s] %s\n", lang, key)
+}
+
+// sayText 返回某条消息的格式化结果（不打印），
+// 用于需要把文案嵌进表格/对齐输出的场景。
+func sayText(key string, args ...any) string {
+	if v, ok := messages[key][lang]; ok {
+		return fmt.Sprintf(v, args...)
+	}
+	if v, ok := messages[key]["en"]; ok {
+		return fmt.Sprintf(v, args...)
+	}
+	return "[" + lang + "] " + key
+}
+
+// ============================================================
+// 可本地化的 error
+// ============================================================
+// 命令内部只返回「消息键 + 参数」，真正的中文/英文在 main 打印时才决定。
+// 这样错误文案和普通输出走同一张消息表，不会出现一半中文硬编码、一半走 i18n 的情况。
+type nopError struct {
+	key  string
+	args []any
+}
+
+func (e *nopError) Error() string {
+	return strings.TrimRight(sayText(e.key, e.args...), "\n")
+}
+
+// errf 构造一条待本地化的错误
+func errf(key string, args ...any) error {
+	return &nopError{key: key, args: args}
+}
+
+// errText 把 error 转成当前语言的文案；非 nopError 保持原样。
+// 末尾换行统一去掉，由调用方决定换行，避免出现空行。
+func errText(err error) string {
+	var ne *nopError
+	if errors.As(err, &ne) {
+		return strings.TrimRight(sayText(ne.key, ne.args...), "\n")
+	}
+	return strings.TrimRight(err.Error(), "\n")
 }
 
 func sayErr(key string, args ...any) {

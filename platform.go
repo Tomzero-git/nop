@@ -1,18 +1,20 @@
 package main
+
 /*
-platform.go —— 平台专属层
+platform.go —— 平台专属层（通用部分）
 职责：收拢全部操作系统差异。core.go 只调用本文件暴露的函数，
 业务逻辑里不出现 runtime.GOOS / runtime.GOARCH 分支。
 本文件包含：
   1. 各语言官方发行包的 OS / 架构命名映射
-  2. 全局版本切换：Linux/macOS 软链接（Windows推迟到v0.4，已移除）
+  2. 可执行文件布局（Unix 的 bin/ 与 Windows 的根目录 .exe）
   3. macOS 隔离属性（com.apple.quarantine）清除
   4. Python 源码编译环境：工具链检查、静态链接参数
-  5. 交互式终端检测与输入（优先 /dev/tty，避免管道安装时 read 失效）
+
+链接操作与终端交互因平台差异过大，分别放在：
+  platform_unix.go    —— 符号链接 + /dev/tty
+  platform_windows.go —— mklink /D + CONIN$
 */
 import (
-	"bufio"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,31 +36,34 @@ var (
 // platform 汇总当前主机在各个上游发行渠道里的命名。
 // 不同生态命名习惯完全不同（node 用 linux/x64，go 用 linux/amd64，
 // Adoptium 用 mac/aarch64...），统一在这里一次性映射，core 层只取字段。
-// 注意：v0.3 仅支持 linux / darwin，Windows 移至 v0.4
 type platform struct {
-	os   string // linux / darwin
+	os   string // linux / darwin / windows
 	arch string // amd64 / arm64
 
-	nodeOS   string // linux / darwin
+	nodeOS   string // linux / darwin / win
 	nodeArch string // x64 / arm64
 
-	goOS   string // linux / darwin
+	goOS   string // linux / darwin / windows
 	goArch string // amd64 / arm64
 
-	adoptiumOS   string // linux / mac
+	adoptiumOS   string // linux / mac / windows
 	adoptiumArch string // x64 / aarch64
 
-	correttoOS   string // linux / macos
+	correttoOS   string // linux / macos / windows
 	correttoArch string // x64 / aarch64
 
-	azulOS   string // linux / macos
-	azulArch string // x64 / arm
+	azulOS   string // linux / macos / windows
+	azulArch string // x64 / arm / aarch64
 
-	graalOS   string // linux / macos
+	graalOS   string // linux / macos / windows
 	graalArch string // x64 / aarch64
 
-	rustTriple string // x86_64‑unknown‑linux‑gnu / aarch64‑apple‑darwin 等
-	archiveExt string // tar.gz
+	rustTriple string // x86_64-unknown-linux-gnu / aarch64-apple-darwin / x86_64-pc-windows-msvc
+	pyTriple   string // Windows 上 Python 独立发行包使用的目标三元组
+
+	archiveExt string // 通用归档扩展名：tar.gz / zip
+	nodeExt    string // node 单独一套：官方 Windows 只发 zip
+	binExt     string // 可执行文件后缀：Unix 为空，Windows 为 .exe
 }
 
 func hostPlatform() (platform, error) {
@@ -102,7 +107,7 @@ func buildHostPlatform(p *platform) {
 			} else {
 				p.rustTriple = "x86_64-unknown-linux-gnu"
 			}
-			p.archiveExt = "tar.gz"
+			p.archiveExt, p.nodeExt = "tar.gz", "tar.gz"
 
 		case "darwin":
 			p.nodeOS, p.goOS = "darwin", "darwin"
@@ -112,7 +117,22 @@ func buildHostPlatform(p *platform) {
 			} else {
 				p.rustTriple = "x86_64-apple-darwin"
 			}
-			p.archiveExt = "tar.gz"
+			p.archiveExt, p.nodeExt = "tar.gz", "tar.gz"
+
+		case "windows":
+			// node 官方 Windows 包命名：node-v22.0.0-win-x64.zip（压缩包根目录内直接是 node.exe）
+			p.nodeOS, p.goOS = "win", "windows"
+			p.adoptiumOS, p.correttoOS, p.azulOS, p.graalOS = "windows", "windows", "windows", "windows"
+			// Azul 的 Windows 包用 aarch64 而不是 arm
+			if p.arch == "arm64" {
+				p.azulArch = "aarch64"
+				p.rustTriple = "aarch64-pc-windows-msvc"
+			} else {
+				p.rustTriple = "x86_64-pc-windows-msvc"
+			}
+			p.pyTriple = p.rustTriple
+			p.archiveExt, p.nodeExt = "zip", "zip"
+			p.binExt = ".exe"
 
 		default:
 			unsupported = true
@@ -121,7 +141,7 @@ func buildHostPlatform(p *platform) {
 
 	if unsupported {
 		// 缓存不支持的平台信息到 module-level 变量，由 hostPlatform 返回错误
-		platformErr = fmt.Errorf("不支持的平台：%s/%s（nop v0.3 仅支持 linux/darwin on amd64/arm64；Windows 计划 v0.4）", runtime.GOOS, runtime.GOARCH)
+		platformErr = errf("err_platform", runtime.GOOS, runtime.GOARCH)
 	}
 }
 
@@ -132,26 +152,39 @@ func hostOSArch() (string, string) {
 
 // archiveKind 把扩展名归一为内部归档类型
 func (p platform) archiveKind() string {
+	if p.archiveExt == "zip" {
+		return "zip"
+	}
 	return "targz"
 }
 
 // runtimeBinCandidates 返回某语言可执行文件相对安装目录的候选路径。
+// Unix 普遍是 bin/xxx；Windows 的 node 与 Python 独立包把 .exe 直接放在根目录；
 // macOS 的 JDK 采用 Contents/Home 布局，与其他平台不同。
 func (p platform) runtimeBinCandidates(lang string) []string {
 	switch lang {
 	case "node":
+		if p.os == "windows" {
+			return []string{"node" + p.binExt}
+		}
 		return []string{filepath.Join("bin", "node")}
 	case "go":
-		return []string{filepath.Join("bin", "go")}
+		return []string{filepath.Join("bin", "go"+p.binExt)}
 	case "python":
+		if p.os == "windows" {
+			return []string{"python" + p.binExt}
+		}
 		return []string{filepath.Join("bin", "python3"), filepath.Join("bin", "python")}
 	case "java":
+		if p.os == "windows" {
+			return []string{filepath.Join("bin", "java"+p.binExt)}
+		}
 		return []string{
 			filepath.Join("bin", "java"),
 			filepath.Join("Contents", "Home", "bin", "java"),
 		}
 	case "rust":
-		return []string{filepath.Join("bin", "rustc")}
+		return []string{filepath.Join("bin", "rustc"+p.binExt)}
 	}
 	return nil
 }
@@ -175,43 +208,6 @@ func makeJobs() int {
 }
 
 // ============================================================
-// 2. 全局版本切换：Linux/macOS 原生软链接
-// ============================================================
-
-// createVersionLink 创建符号链接 linkPath → target
-func createVersionLink(target, linkPath string) error {
-	if err := os.MkdirAll(filepath.Dir(linkPath), 0755); err != nil {
-		return err
-	}
-	_ = os.Remove(linkPath)
-	return os.Symlink(target, linkPath)
-}
-
-// isLink 判断是否符号链接
-func isLink(path string) bool {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeSymlink != 0
-}
-
-// removeVersionLink 仅删除符号链接本身，不触碰目标目录
-func removeVersionLink(linkPath string) error {
-	if !isLink(linkPath) {
-		return fmt.Errorf("拒绝删除：%s 不是符号链接", linkPath)
-	}
-	return os.Remove(linkPath)
-}
-
-// linkTarget 读取符号链接指向路径（统一返回绝对路径）。
-// 不混用 Readlink 的原始值与 EvalSymlinks 的规范化值，
-// 避免 currentVersion 中 filepath.Base 取到错误结果。
-func linkTarget(linkPath string) (string, error) {
-	return filepath.EvalSymlinks(linkPath)
-}
-
-// ============================================================
 // 3. macOS 隔离属性清除
 // ============================================================
 
@@ -224,13 +220,12 @@ func postInstallHook(lang, dir string) {
 	if _, err := exec.LookPath("xattr"); err != nil {
 		return
 	}
-	fmt.Printf("→ 清除 macOS 隔离属性：%s\n", dir)
+	say("mac_quarantine", dir)
 	if out, err := exec.Command("xattr", "-cr", dir).CombinedOutput(); err != nil {
-		fmt.Printf("⚠️  清除隔离属性失败，可手动执行：xattr -cr %s\n   %v %s\n",
-			dir, err, strings.TrimSpace(string(out)))
+		say("mac_quarantine_fail", dir, err, strings.TrimSpace(string(out)))
 		return
 	}
-	fmt.Println("✅ 隔离属性已清除")
+	say("mac_quarantine_ok")
 }
 
 // ============================================================
@@ -245,6 +240,7 @@ type pythonBuildPlan struct {
 
 // newPythonBuildPlan 返回当前平台的 Python 编译方案。
 // 目标：尽量把 ssl / zlib 静态内置，降低对宿主动态库的依赖。
+// Windows 没有 make，走独立发行包（installPythonWindows），不走这里。
 func newPythonBuildPlan(prefix string) (pythonBuildPlan, error) {
 	switch runtime.GOOS {
 	case "darwin":
@@ -268,7 +264,7 @@ func newPythonBuildPlan(prefix string) (pythonBuildPlan, error) {
 		}
 		return plan, nil
 	default:
-		return pythonBuildPlan{}, fmt.Errorf("当前系统不支持 Python 源码编译")
+		return pythonBuildPlan{}, errf("err_platform_short")
 	}
 }
 
@@ -339,19 +335,17 @@ func requireBuildToolchain() error {
 	if len(missing) == 0 {
 		return nil
 	}
-	fmt.Println("===== 缺少 Python 源码编译工具链 =====")
-	fmt.Printf("缺失：%s\n", strings.Join(missing, "、"))
+	say("toolchain_missing_title")
+	say("toolchain_missing_list", strings.Join(missing, "、"))
 	switch runtime.GOOS {
 	case "darwin":
-		fmt.Println("执行：xcode-select --install")
+		say("toolchain_mac_hint")
 	case "linux":
-		fmt.Println("Debian / Ubuntu：")
-		fmt.Println("  sudo apt install gcc make zlib1g-dev libssl-dev libbz2-dev libreadline-dev libsqlite3-dev")
-		fmt.Println("Rocky / CentOS / RHEL：")
-		fmt.Println("  sudo dnf install gcc make zlib-devel openssl-devel bzip2-devel readline-devel sqlite-devel")
+		say("toolchain_deb_hint1")
+		say("toolchain_rhel_hint1")
 	}
-	fmt.Println("======================================")
-	return fmt.Errorf("编译工具链缺失：%s", strings.Join(missing, "、"))
+	say("toolchain_footer")
+	return errf("err_toolchain_missing", strings.Join(missing, "、"))
 }
 
 // hasCommand 用 LookPath 判断命令是否存在。
@@ -361,7 +355,7 @@ func hasCommand(name string) bool {
 }
 
 // ============================================================
-// 5. 交互式终端检测与输入（Linux/macOS 使用 /dev/tty）
+// 5. 交互式终端检测（具体打开方式见 platform_unix.go / platform_windows.go）
 // ============================================================
 
 // isInteractive 判断是否处于可交互终端。
@@ -375,25 +369,4 @@ func isInteractive() bool {
 		_ = f.Close()
 	}
 	return true
-}
-
-func openTTY() (*os.File, error) {
-	return os.Open("/dev/tty")
-}
-
-// readTTYLine 优先读取 /dev/tty，避免 curl|bash 管道时 stdin 被占
-func readTTYLine(prompt string) (string, error) {
-	f, err := openTTY()
-	if err != nil {
-		return "", err
-	}
-	if f != os.Stdin {
-		defer f.Close()
-	}
-	fmt.Print(prompt)
-	line, err := bufio.NewReader(f).ReadString('\n')
-	if err != nil && strings.TrimSpace(line) == "" {
-		return "", err
-	}
-	return strings.TrimSpace(line), nil
 }

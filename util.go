@@ -1,4 +1,5 @@
 package main
+
 /*
 util.go —— 通用工具层
 职责：下载、哈希校验、归档解压、磁盘统计等与业务无关的文件/网络操作。
@@ -45,9 +46,9 @@ func (pw *progressWriter) Write(p []byte) (int, error) {
 	if now.Sub(pw.lastPrint) >= 2*time.Second || (pw.total > 0 && pw.written >= pw.total) {
 		if pw.total > 0 {
 			pct := float64(pw.written) / float64(pw.total) * 100
-			fmt.Printf("\r→ 下载进度：%.1f%% (%s / %s)    ", pct, humanSize(pw.written), humanSize(pw.total))
+			say("download_progress", pct, humanSize(pw.written), humanSize(pw.total))
 		} else {
-			fmt.Printf("\r→ 已下载：%s    ", humanSize(pw.written))
+			say("download_progress_unknown", humanSize(pw.written))
 		}
 		pw.lastPrint = now
 	}
@@ -67,7 +68,7 @@ func downloadFile(url, destPath string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("下载失败，HTTP 状态码：%d（%s）", resp.StatusCode, url)
+		return errf("download_fail", resp.StatusCode, url)
 	}
 
 	out, err := os.Create(destPath)
@@ -93,7 +94,7 @@ func downloadFile(url, destPath string) error {
 		return closeErr
 	}
 
-	fmt.Printf("✅ 下载完成（%s）\n", humanSize(written))
+	say("download_done", humanSize(written))
 	return nil
 }
 
@@ -104,7 +105,7 @@ func fetchText(url string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("拉取失败，HTTP 状态码：%d（%s）", resp.StatusCode, url)
+		return "", errf("fetch_fail", resp.StatusCode, url)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -154,16 +155,16 @@ func findSha256(shasumText, fileName string) (string, error) {
 			return parts[0], nil
 		}
 	}
-	return "", fmt.Errorf("在校验文件中找不到 %s", fileName)
+	return "", errf("err_checksum_notfound", fileName)
 }
 
 func verifySha256(filePath, expectHash string) error {
 	localHash, err := calcFileSha256(filePath)
 	if err != nil {
-		return fmt.Errorf("计算本地文件哈希失败：%w", err)
+		return errf("err_hash_calc", err)
 	}
 	if !strings.EqualFold(localHash, strings.TrimSpace(expectHash)) {
-		return fmt.Errorf("哈希校验不匹配！预期:%s 本地:%s", expectHash, localHash)
+		return errf("err_hash_mismatch", expectHash, localHash)
 	}
 	return nil
 }
@@ -172,13 +173,13 @@ func verifySha256(filePath, expectHash string) error {
 func safeJoin(targetDir, name string) (string, error) {
 	// 拒绝绝对路径（如 /etc/passwd）
 	if filepath.IsAbs(name) {
-		return "", fmt.Errorf("非法绝对路径：%s", name)
+		return "", errf("err_abs_path", name)
 	}
 
 	cleanTarget := filepath.Clean(targetDir)
 	fullPath := filepath.Clean(filepath.Join(cleanTarget, name))
 	if fullPath != cleanTarget && !strings.HasPrefix(fullPath, cleanTarget+string(os.PathSeparator)) {
-		return "", fmt.Errorf("非法路径：%s", name)
+		return "", errf("err_illegal_path", name)
 	}
 	return fullPath, nil
 }
@@ -355,14 +356,14 @@ func extractZip(srcFile, targetDir string, strip int) error {
 func verifyArtifact(art artifact, filePath string) error {
 	expect := art.checksumRaw
 	if expect == "" && art.checksumURL != "" {
-		fmt.Println("→ 正在校验 sha256 哈希")
+		say("checksum_start")
 		text, err := fetchText(art.checksumURL)
 		if err != nil {
 			if art.checksumOptional {
-				fmt.Printf("ℹ️  上游未提供校验文件，跳过哈希校验（%v）\n", err)
+				say("checksum_skip", err)
 				return nil
 			}
-			return fmt.Errorf("拉取校验文件失败：%w", err)
+			return errf("err_checksum_fetch", err)
 		}
 		if isHex64(strings.TrimSpace(text)) {
 			// 部分上游（如 Go 官方 .sha256）只给裸哈希，没有文件名列
@@ -372,13 +373,13 @@ func verifyArtifact(art artifact, filePath string) error {
 		}
 	}
 	if expect == "" {
-		fmt.Println("ℹ️  该发行版未提供校验文件，跳过哈希校验（校验扩展点，后续版本补齐）")
+		say("checksum_no_file")
 		return nil
 	}
 	if err := verifySha256(filePath, expect); err != nil {
 		return err
 	}
-	fmt.Println("✅ sha256 校验通过")
+	say("checksum_pass")
 	return nil
 }
 

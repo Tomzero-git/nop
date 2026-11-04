@@ -1,4 +1,5 @@
 package main
+
 /*
 lang.go —— 语言专属逻辑层
 职责：node / go / rust / java / python 的版本匹配、架构与下载地址，
@@ -40,15 +41,15 @@ const defaultJavaDistro = "temurin"
 // checksumURL / checksumRaw 是校验扩展点：v0.3 已接入 sha256 校验，
 // 后续版本可以在这里扩展为统一的哈希清单或签名校验。
 type artifact struct {
-	url             string
-	fileName        string // 落盘用的文件名（URL 末段不规范时手工指定）
-	kind            string // targz / zip / rust-standalone / rust-msi
-	strip           int
-	checksumURL     string
-	checksumKey     string // 在校验文本里匹配的文件名
-	checksumRaw     string // 直接的 sha256（上游 API 已给出时）
-	extra           string // kind 专属参数（如 rust 的 target triple）
-	checksumOptional bool  // 上游不再随版本发布校验文件时不阻断安装，只提示跳过。
+	url              string
+	fileName         string // 落盘用的文件名（URL 末段不规范时手工指定）
+	kind             string // targz / zip / rust-standalone / rust-msi
+	strip            int
+	checksumURL      string
+	checksumKey      string // 在校验文本里匹配的文件名
+	checksumRaw      string // 直接的 sha256（上游 API 已给出时）
+	extra            string // kind 专属参数（如 rust 的 target triple）
+	checksumOptional bool   // 上游不再随版本发布校验文件时不阻断安装，只提示跳过。
 	// python.org 自 3.12 起已移除版本目录下的 SHA256SUMS，只能用这个兜底。
 }
 
@@ -67,7 +68,7 @@ func buildArtifact(lang, ver, dist string) (artifact, error) {
 	case "rust":
 		return rustArtifact(p, ver)
 	}
-	return artifact{}, fmt.Errorf("语言 %s 不走预编译包安装流程", lang)
+	return artifact{}, errf("err_artifact_flow", lang)
 }
 
 func nodeArtifact(p platform, ver string) (artifact, error) {
@@ -84,7 +85,7 @@ func nodeArtifact(p platform, ver string) (artifact, error) {
 
 func goArtifact(p platform, ver string) (artifact, error) {
 	if !strings.Contains(ver, ".") {
-		return artifact{}, fmt.Errorf("Go 需要完整的版本号，例如 1.23.6（当前输入：%s）", ver)
+		return artifact{}, errf("err_go_full_version", ver)
 	}
 	name := fmt.Sprintf("go%s.%s-%s.%s", ver, p.goOS, p.goArch, p.archiveExt)
 	return artifact{
@@ -162,7 +163,7 @@ func javaArtifact(p platform, ver, dist string) (artifact, error) {
 			major, ver, graalOS, graalArch, ext)
 		art.fileName = fmt.Sprintf("graalvm-jdk-%s_%s-%s_bin.%s", ver, graalOS, graalArch, ext)
 	default:
-		return artifact{}, fmt.Errorf("不支持的 JDK 发行版：%s", dist)
+		return artifact{}, errf("err_unsupported_dist", dist, "temurin / corretto / zulu / graalvm")
 	}
 	return art, nil
 }
@@ -180,7 +181,7 @@ func fetchZuluBundle(p platform, major, ext string) (string, string, error) {
 
 	body, err := fetchText(api)
 	if err != nil {
-		return "", "", fmt.Errorf("查询 Azul Zulu 下载地址失败：%w", err)
+		return "", "", errf("err_zulu_query", err)
 	}
 
 	var bundle zuluBundle
@@ -192,12 +193,12 @@ func fetchZuluBundle(p platform, major, ext string) (string, string, error) {
 	// 单对象失败或 URL 为空，尝试数组
 	var arr []zuluBundle
 	if err2 := json.Unmarshal([]byte(body), &arr); err2 != nil || len(arr) == 0 {
-		return "", "", fmt.Errorf("解析 Azul Zulu 返回结果失败：%w", err)
+		return "", "", errf("err_zulu_parse", err)
 	}
 	bundle = arr[0]
 
 	if bundle.URL == "" {
-		return "", "", fmt.Errorf("Azul Zulu 未提供 JDK %s 的安装包下载地址", major)
+		return "", "", errf("err_zulu_no_bundle", major)
 	}
 	return bundle.URL, bundle.SHA256, nil
 }
@@ -211,7 +212,7 @@ func cmdInstall(lang, ver, dist string) error {
 		return err
 	}
 	if dist != "" && lang != "java" {
-		return fmt.Errorf("--dist 仅用于选择 java 发行版（当前语言：%s）", lang)
+		return errf("install_dist_only_java", lang)
 	}
 
 	dir, err := versionDir(lang, ver)
@@ -219,8 +220,8 @@ func cmdInstall(lang, ver, dist string) error {
 		return err
 	}
 	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
-		fmt.Printf("✅ %s %s 已存在，直接复用本地缓存：%s\n", lang, ver, dir)
-		fmt.Printf("   如需重装请先执行：nop remove %s %s\n", lang, ver)
+		say("install_exists", lang, ver, dir)
+		say("install_reinstall_hint", lang, ver)
 		return nil
 	}
 
@@ -229,13 +230,26 @@ func cmdInstall(lang, ver, dist string) error {
 		if dist, err = selectJavaDistro(dist); err != nil {
 			return err
 		}
-		fmt.Printf("→ JDK 发行版：%s\n", dist)
+		say("install_dist_label", dist)
 	}
 
 	if lang == "python" {
-		return installPython(ver)
+		return installPythonByPlatform(ver)
 	}
 	return installPrebuilt(lang, ver, dist)
+}
+
+// installPythonByPlatform Unix 走源码静态编译，Windows 走官方独立发行包。
+// Windows 没有 make / configure，本地也没有 MSVC 工具链，源码编译这条路走不通。
+func installPythonByPlatform(ver string) error {
+	p, err := hostPlatform()
+	if err != nil {
+		return err
+	}
+	if p.os == "windows" {
+		return installPythonWindows(ver)
+	}
+	return installPython(ver)
 }
 
 // installPrebuilt 拉取官方预编译包并部署（node / go / java / rust）
@@ -254,7 +268,7 @@ func installPrebuilt(lang, ver, dist string) error {
 	}
 
 	pkgPath := filepath.Join(tmp, sanitizeFileName(art.fileName))
-	fmt.Printf("→ 正在下载：%s\n", art.url)
+	say("install_download", art.url)
 	if err := downloadFile(art.url, pkgPath); err != nil {
 		return err
 	}
@@ -288,7 +302,7 @@ func installPrebuilt(lang, ver, dist string) error {
 		}
 		defer os.RemoveAll(staging)
 
-		fmt.Printf("→ 正在解压到：%s\n", staging)
+		say("install_extract", staging)
 		var extractErr error
 		if art.kind == "zip" {
 			extractErr = extractZip(pkgPath, staging, art.strip)
@@ -306,7 +320,7 @@ func installPrebuilt(lang, ver, dist string) error {
 			return err
 		}
 		if err := os.Rename(staging, dir); err != nil {
-			return fmt.Errorf("部署到 versions 目录失败：%w", err)
+			return errf("err_deploy", err)
 		}
 	}
 
@@ -317,9 +331,9 @@ func installPrebuilt(lang, ver, dist string) error {
 	}
 	_ = os.Remove(pkgPath)
 
-	fmt.Printf("✅ %s %s 安装完成：%s\n", lang, ver, dir)
+	say("install_success", lang, ver, dir)
 	printBinHint(lang, dir)
-	fmt.Printf("💡 设为全局默认：nop global %s %s（软链接切换，不修改任何 shell 配置）\n", lang, ver)
+	say("install_global_hint", lang, ver)
 	return nil
 }
 
@@ -333,7 +347,7 @@ func installRustStandalone(art artifact, pkgPath, dir, tmp string) error {
 	}
 	defer os.RemoveAll(srcRoot)
 
-	fmt.Println("→ 正在解压 Rust 独立发行包")
+	say("install_rust_extract")
 	if err := extractTarGz(pkgPath, srcRoot, 0); err != nil {
 		return err
 	}
@@ -341,20 +355,20 @@ func installRustStandalone(art artifact, pkgPath, dir, tmp string) error {
 	distRoot := filepath.Join(srcRoot, strings.TrimSuffix(art.fileName, ".tar.gz"))
 	script := filepath.Join(distRoot, "install.sh")
 	if _, err := os.Stat(script); err != nil {
-		return fmt.Errorf("Rust 发行包结构异常，缺少 install.sh：%s", distRoot)
+		return errf("err_rust_layout", distRoot)
 	}
 
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	fmt.Printf("→ 正在安装 Rust 到：%s\n", dir)
+	say("install_rust_install", dir)
 
 	cmd := exec.Command(script, "--prefix="+dir, "--disable-ldconfig")
 	cmd.Dir = distRoot
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("Rust 安装脚本执行失败：%w", err)
+		return errf("err_rust_script", err)
 	}
 	return nil
 }
@@ -364,13 +378,13 @@ func installRustMSI(pkgPath, dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	fmt.Printf("→ 正在静默安装 MSI 到：%s\n", dir)
+	say("install_msi", dir)
 
 	cmd := exec.Command("msiexec", "/i", pkgPath, "INSTALLDIR="+dir, "/qn", "/norestart")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("MSI 安装失败：%w", err)
+		return errf("err_msi_fail", err)
 	}
 
 	// msiexec 可能提前返回，等产物真正落盘再继续
@@ -385,7 +399,7 @@ func installRustMSI(pkgPath, dir string) error {
 		}
 		time.Sleep(time.Second)
 	}
-	return fmt.Errorf("MSI 安装后未找到可执行文件：%s", runtimeBin)
+	return errf("err_msi_no_binary", runtimeBin)
 }
 
 // installPython 源码静态编译方案（v0.3 固定，不引入 python-build-standalone）
@@ -403,12 +417,12 @@ func installPython(ver string) error {
 		return err
 	}
 
-	fmt.Println("===== Python 源码编译说明 =====")
+	say("install_python_title")
 	for _, n := range plan.notes {
-		fmt.Printf("· %s\n", n)
+		say("install_python_note", n)
 	}
-	fmt.Println("· 首次编译耗时较长（通常 5~20 分钟），结果缓存在 versions 目录，后续直接复用")
-	fmt.Println("===============================")
+	say("install_python_slow")
+	say("install_python_footer")
 
 	tmp, err := tmpRoot()
 	if err != nil {
@@ -422,7 +436,7 @@ func installPython(ver string) error {
 	srcURL := fmt.Sprintf("https://www.python.org/ftp/python/%s/%s", ver, tarName)
 	tarPath := filepath.Join(tmp, tarName)
 
-	fmt.Printf("→ 正在下载 CPython 源码：%s\n", srcURL)
+	say("install_python_src_download", srcURL)
 	if err := downloadFile(srcURL, tarPath); err != nil {
 		return err
 	}
@@ -441,14 +455,14 @@ func installPython(ver string) error {
 	}
 	defer os.RemoveAll(srcParent)
 
-	fmt.Println("→ 正在解压源码")
+	say("install_python_src_extract")
 	if err := extractTarGz(tarPath, srcParent, 0); err != nil {
 		return err
 	}
 
 	srcDir := filepath.Join(srcParent, fmt.Sprintf("Python-%s", ver))
 	if _, err := os.Stat(srcDir); err != nil {
-		return fmt.Errorf("源码目录结构异常：%s", srcDir)
+		return errf("err_src_layout", srcDir)
 	}
 
 	// 直接安装到最终目录：prefix 会编译进解释器，不能先装暂存目录再改名。
@@ -462,42 +476,151 @@ func installPython(ver string) error {
 	}
 	_ = os.Remove(tarPath)
 
-	fmt.Printf("✅ python %s 编译安装完成：%s\n", ver, dir)
+	say("install_success", "python", ver, dir)
 	printBinHint("python", dir)
-	fmt.Printf("💡 设为全局默认：nop global python %s\n", ver)
+	say("install_global_hint", "python", ver)
+	return nil
+}
+
+// ============================================================
+// Windows Python：CPython 官方独立发行包（python-build-standalone）
+// ============================================================
+
+// pbsLatestAPI 是 python-build-standalone 的最新发布信息。
+// 该发布下同时挂着多个 Python 小版本的 Windows 构建产物（install_only 变体）。
+const pbsLatestAPI = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"
+
+type pbsAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+}
+
+type pbsRelease struct {
+	Assets []pbsAsset `json:"assets"`
+}
+
+// pickPythonWindowsAsset 从发布资源里挑出「指定版本 + 指定目标三元组 + install_only」的包。
+// install_only_stripped 体积更小但缺头文件与静态库，装 venv / 做 C 扩展会踩坑，因此排除。
+func pickPythonWindowsAsset(assets []pbsAsset, ver, triple string) (string, error) {
+	prefix := "cpython-" + ver + "+"
+	suffix := "-" + triple + "-install_only.tar.gz"
+	for _, a := range assets {
+		if strings.HasPrefix(a.Name, prefix) && strings.HasSuffix(a.Name, suffix) {
+			return a.URL, nil
+		}
+	}
+	return "", errf("err_pbs_no_asset", ver, triple)
+}
+
+func installPythonWindows(ver string) error {
+	p, err := hostPlatform()
+	if err != nil {
+		return err
+	}
+	if p.pyTriple == "" {
+		return errf("err_pbs_no_triple")
+	}
+
+	say("python_win_title")
+	say("python_win_note1")
+	say("python_win_note2")
+	say("python_win_footer")
+
+	say("python_win_query")
+	body, err := fetchText(pbsLatestAPI)
+	if err != nil {
+		return errf("err_pbs_query", err)
+	}
+	var rel pbsRelease
+	if err := json.Unmarshal([]byte(body), &rel); err != nil {
+		return errf("err_pbs_parse", err)
+	}
+	assetURL, err := pickPythonWindowsAsset(rel.Assets, ver, p.pyTriple)
+	if err != nil {
+		return err
+	}
+
+	tmp, err := tmpRoot()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(tmp, 0755); err != nil {
+		return err
+	}
+	pkgName := assetURL[strings.LastIndex(assetURL, "/")+1:]
+	pkgPath := filepath.Join(tmp, sanitizeFileName(pkgName))
+
+	say("install_download", assetURL)
+	if err := downloadFile(assetURL, pkgPath); err != nil {
+		return err
+	}
+	say("checksum_no_file")
+
+	dir, err := versionDir("python", ver)
+	if err != nil {
+		return err
+	}
+	staging := filepath.Join(tmp, fmt.Sprintf("python-%s-%d%s", ver, os.Getpid(), stagingSuffix))
+	if err := os.RemoveAll(staging); err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+
+	say("install_extract", staging)
+	if err := extractTarGz(pkgPath, staging, 1); err != nil {
+		return err
+	}
+	if err := verifyRuntime("python", staging, false); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, dir); err != nil {
+		return errf("err_deploy", err)
+	}
+	if err := verifyRuntime("python", dir, true); err != nil {
+		cleanupHalfDone(dir)
+		return err
+	}
+	_ = os.Remove(pkgPath)
+
+	say("install_success", "python", ver, dir)
+	printBinHint("python", dir)
+	say("install_global_hint", "python", ver)
 	return nil
 }
 
 func runPythonBuild(srcDir string, plan pythonBuildPlan) error {
 	jobs := strconv.Itoa(makeJobs())
-	fmt.Println("→ 正在执行 ./configure")
+	say("install_python_configure")
 	conf := exec.Command("./configure", plan.configureArgs...)
 	conf.Dir = srcDir
 	conf.Env = append(os.Environ(), plan.env...)
 	conf.Stdout = os.Stdout
 	conf.Stderr = os.Stderr
 	if err := conf.Run(); err != nil {
-		return fmt.Errorf("configure 失败：%w", err)
+		return errf("err_configure", err)
 	}
 
-	fmt.Printf("→ 正在执行 make -j%s（首次编译较慢，请耐心等待）\n", jobs)
+	say("install_python_make", jobs)
 	make := exec.Command("make", "-j"+jobs)
 	make.Dir = srcDir
 	make.Env = append(os.Environ(), plan.env...)
 	make.Stdout = os.Stdout
 	make.Stderr = os.Stderr
 	if err := make.Run(); err != nil {
-		return fmt.Errorf("make 失败：%w", err)
+		return errf("err_make", err)
 	}
 
-	fmt.Println("→ 正在执行 make install")
+	say("install_python_install")
 	install := exec.Command("make", "install")
 	install.Dir = srcDir
 	install.Env = append(os.Environ(), plan.env...)
 	install.Stdout = os.Stdout
 	install.Stderr = os.Stderr
 	if err := install.Run(); err != nil {
-		return fmt.Errorf("make install 失败：%w", err)
+		return errf("err_make_install", err)
 	}
 	return nil
 }
@@ -505,15 +628,15 @@ func runPythonBuild(srcDir string, plan pythonBuildPlan) error {
 // cleanupHalfDone 清理编译/安装失败留下的半成品目录
 func cleanupHalfDone(dir string) {
 	if err := ensureInsideNop(dir); err != nil {
-		fmt.Printf("⚠️  拒绝清理可疑目录：%v\n", err)
+		say("cleanup_refuse", err)
 		return
 	}
-	fmt.Printf("⚠️  安装失败，正在清理半成品目录：%s\n", dir)
+	say("cleanup_start", dir)
 	if err := os.RemoveAll(dir); err != nil {
-		fmt.Printf("⚠️  清理失败，请手动删除：%s（%v）\n", dir, err)
+		say("cleanup_fail", dir, err)
 		return
 	}
-	fmt.Println("✅ 半成品已清理，缓存目录保持干净")
+	say("cleanup_done")
 }
 
 // verifyRuntime 安装收尾校验：确认可执行文件存在且能正常输出版本。
@@ -532,16 +655,15 @@ func verifyRuntime(lang, dir string, verbose bool) error {
 		if err != nil {
 			// JDK 8 及更早版本只支持 -version
 			if out, err = exec.Command(bin, "-version").CombinedOutput(); err != nil {
-				return fmt.Errorf("可执行文件校验失败：%w\n输出：%s", err, strings.TrimSpace(string(out)))
+				return errf("err_verify_binary", err, strings.TrimSpace(string(out)))
 			}
 		}
 		if verbose {
-			fmt.Printf("✅ 校验通过：%s\n", firstLine(string(out)))
+			say("verify_pass", firstLine(string(out)))
 		}
 		return nil
 	}
-	return fmt.Errorf("安装完成但未找到可执行文件：%s（已尝试：%s）",
-		dir, strings.Join(p.runtimeBinCandidates(lang), " / "))
+	return errf("err_no_runtime", dir, strings.Join(p.runtimeBinCandidates(lang), " / "))
 }
 
 // locateRuntime 返回已安装运行时里真正可用的可执行文件绝对路径
@@ -565,8 +687,8 @@ func printBinHint(lang, dir string) {
 		return
 	}
 	binDir := filepath.Dir(bin)
-	fmt.Printf("   可执行文件目录：%s\n", binDir)
-	fmt.Printf("   nop 不修改任何 shell 配置；如需在终端直接使用，请自行添加：export PATH=\"%s:$PATH\"\n", binDir)
+	say("install_bin_hint", binDir)
+	say("install_path_hint", binDir)
 }
 
 // selectJavaDistro 选择 JDK 发行版：
@@ -583,31 +705,31 @@ func selectJavaDistro(dist string) (string, error) {
 		for _, item := range javaDistros {
 			ids = append(ids, item.id)
 		}
-		return "", fmt.Errorf("不支持的 JDK 发行版：%s（可选：%s）", dist, strings.Join(ids, " / "))
+		return "", errf("err_unsupported_dist", dist, strings.Join(ids, " / "))
 	}
 	if !isInteractive() {
-		fmt.Printf("ℹ️  未检测到交互终端（CI 环境），自动使用默认 JDK 发行版：%s\n", defaultJavaDistro)
+		say("jdk_ci_default", defaultJavaDistro)
 		return defaultJavaDistro, nil
 	}
 
-	fmt.Println("请选择 JDK 发行版：")
+	say("jdk_select_prompt")
 	for i, item := range javaDistros {
 		mark := " "
 		if item.id == defaultJavaDistro {
 			mark = "*"
 		}
-		fmt.Printf("  %s%d) %-28s %s\n", mark, i+1, item.name, item.note)
+		say("jdk_menu_item", mark, i+1, item.name, item.note)
 	}
 
-	line, err := readTTYLine(fmt.Sprintf("输入序号后回车（默认 1 - %s）：", defaultJavaDistro))
+	line, err := readTTYLine(sayText("jdk_input_prompt", defaultJavaDistro))
 	if err != nil || line == "" {
-		fmt.Printf("→ 使用默认发行版：%s\n", defaultJavaDistro)
+		say("jdk_use_default", defaultJavaDistro)
 		return defaultJavaDistro, nil
 	}
 
 	idx, err := strconv.Atoi(line)
 	if err != nil || idx < 1 || idx > len(javaDistros) {
-		fmt.Printf("⚠️  无效序号，使用默认发行版：%s\n", defaultJavaDistro)
+		say("jdk_invalid", defaultJavaDistro)
 		return defaultJavaDistro, nil
 	}
 	return javaDistros[idx-1].id, nil

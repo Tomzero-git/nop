@@ -1,19 +1,22 @@
-# 编译二进制产物
-nop        # Linux / macOS
-nop.exe    # Windows
+# 编译产物（注意：.gitignore 不支持行内注释，注释必须独占一行）
+/nop
+/nop.exe
+/nop-*
 
-# Go项目
+# Go
 *.log
 go.sum
 dist/
 
-# 编辑器配置
+# 编辑器
 .idea/
 .vscode/
 *.swp
 *.swo
 
-# 系统自动生成文件
-.DS_Store   # macOS
-Thumbs.db   # Windows
-nop
+# 系统自动生成
+.DS_Store
+Thumbs.db
+
+# 本地工具数据（记忆 / 缓存），不进仓库
+.workbuddy/
