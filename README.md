@@ -6,6 +6,8 @@
 
 不 hook · 不 shim · 不伪装。你的系统，我不碰。
 
+**中文** · [English](README.en.md)
+
 ---
 
 ## 它是什么
