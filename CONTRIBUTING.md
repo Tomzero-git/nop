@@ -1,8 +1,10 @@
 # 参与开发
 
+**中文** · [English](CONTRIBUTING.en.md)
+
 ## 构建
 
-需要 Go 1.21+（无第三方依赖，`go.mod` 只有标准库）。
+需要 Go 1.23+（无第三方依赖，`go.mod` 只有标准库），与 `go.mod` 里声明的版本保持一致。
 
 ```bash
 go build -o nop .

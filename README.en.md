@@ -166,8 +166,8 @@ nop exec npm test
 ## Contributing
 
 - When filing an issue, include your OS, the output of `nop --version`, and steps to reproduce.
-- Build instructions and code conventions live in [CONTRIBUTING.md](CONTRIBUTING.md).
-- Please read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) first: nvm / fnm / pyenv / uv / mise are all excellent projects. nop simply takes a different architectural path, and has no interest in rivalry.
+- Build instructions and code conventions live in [CONTRIBUTING.en.md](CONTRIBUTING.en.md).
+- Please read [CODE_OF_CONDUCT.en.md](CODE_OF_CONDUCT.en.md) first: nvm / fnm / pyenv / uv / mise are all excellent projects. nop simply takes a different architectural path, and has no interest in rivalry.
 
 ---
 
